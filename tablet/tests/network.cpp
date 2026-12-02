@@ -1,5 +1,6 @@
 #define DIARY_API_TEST_URL qEnvironmentVariable("DIARY_TEST_URL")
 #include "../src/api.h"
+#include "../src/response.h"
 #include <QCoreApplication>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -20,6 +21,13 @@ int main(int argc,char **argv) {
             auto body=QJsonDocument::fromJson(buffer->mid(end+4,length)).object();buffer->remove(0,end+4+length);++requests;
             QByteArray data="{\"status\":\"completed\"}";
             if(body.value("stream").toBool())data="data: {\"type\":\"response.output_text.delta\",\"delta\":\"first\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\" second\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n";
+            if(body.contains("messages") && body.value("stream").toBool())
+                data="event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"role\":\"assistant\",\"usage\":{}}}\n\n"
+                     "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+                     "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"claude\"}}\n\n"
+                     "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" streams\"}}\n\n"
+                     "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"
+                     "data: {\"type\":\"message_stop\"}\n\n";
             if(body.value("hang").toBool())return;
             socket->write("HTTP/1.1 200 OK\r\nContent-Type: "+QByteArray(body.value("stream").toBool()?"text/event-stream":"application/json")+"\r\nContent-Length: "+QByteArray::number(data.size())+"\r\nConnection: keep-alive\r\n\r\n"+data);
         });
@@ -30,6 +38,9 @@ int main(int argc,char **argv) {
         QString streamed;
         assert(diaryApiRequest({},"test-only",valid,false,[&](const QString &d){QThread::msleep(30);streamed+=d;}).value("status")=="completed");
         assert(streamed=="first second");
+        QString claude;
+        auto claudeReply=diaryApiRequest(QJsonObject{{"model","claude-test"},{"input","hi"}},"test-only",valid,false,[&](const QString &d){claude+=d;},"anthropic");
+        assert(claude=="claude streams");assert(responseText(claudeReply)=="claude streams");
         bool failed=false;try {diaryApiRequest({},"test-only",valid,false,[](const QString&){throw std::runtime_error("drawing cancelled");});}catch(const std::exception&){failed=true;}assert(failed);
         QElapsedTimer time;time.start();failed=false;
         try{diaryApiRequest(QJsonObject{{"hang",true}},"test-only",[&]{return time.elapsed()<100;});}catch(const std::exception&){failed=true;}
@@ -37,6 +48,6 @@ int main(int argc,char **argv) {
         QMetaObject::invokeMethod(&app,&QCoreApplication::quit,Qt::QueuedConnection);
     });
     QTimer::singleShot(10000,&app,[]{std::abort();});app.exec();worker.join();
-    assert(requests==4);assert(connections==1);
-    std::cout<<"PASS: persistent HTTP connection, streaming during slow consumption, callback failure, cancelled stalled request\n";
+    assert(requests==5);assert(connections==1);
+    std::cout<<"PASS: persistent HTTP connection, streaming during slow consumption, Claude SSE streaming, callback failure, cancelled stalled request\n";
 }

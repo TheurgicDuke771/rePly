@@ -5,6 +5,7 @@
 #include <QMap>
 #include <functional>
 #include <stdexcept>
+#include "anthropic.h"
 
 // SSE frames may be split anywhere, including in UTF-8 or JSON escapes.
 class DiaryEventStream {
@@ -12,6 +13,8 @@ class DiaryEventStream {
 public:
     QJsonObject completed;
     bool failed=false;
+    // Claude streams Messages events instead of Responses events.
+    bool anthropic=false;TomClaudeStream claude;
     void feed(const QByteArray &bytes,const std::function<void(const QString&)> &delta) {
         pending+=bytes;
         if(pending.size()>1024*1024)throw std::runtime_error("Oversized streaming event");
@@ -25,6 +28,7 @@ public:
                 QJsonParseError error;auto doc=QJsonDocument::fromJson(frame,&error);
                 if(error.error!=QJsonParseError::NoError || !doc.isObject())throw std::runtime_error("Invalid streaming event");
                 auto event=doc.object();auto type=event.value("type").toString();
+                if(anthropic){claude.event(event,delta);if(claude.failed)failed=true;if(!claude.completed.isEmpty())completed=claude.completed;continue;}
                 if(type=="response.output_text.delta")delta(event.value("delta").toString());
                 else if(type=="response.completed")completed=event.value("response").toObject();
                 else if(type=="response.failed" || type=="response.incomplete" || type=="error")failed=true;

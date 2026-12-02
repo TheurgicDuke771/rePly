@@ -141,7 +141,7 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
     payload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("low")}});
     tutor.prepare(payload);
     const QString provider=config.value("provider").toString("openai");
-    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider capability override: No web search or raster-image generation is available in this edition with Claude. For current facts requiring verification, say briefly that web verification requires OpenAI; do not guess. For picture requests explain that raster generation requires OpenAI and offer a supported diagram. Never return kind=search or kind=image. Other supported diagram kinds remain available.");
+    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider capability override: Raster-image generation is not available with Claude. For picture requests explain that raster generation requires OpenAI and offer a supported diagram. Never return kind=image. Web search (kind=search) and all other supported diagram kinds remain available.");
     auto reply=diaryApiRequest(payload,key,diaryGuard,false,delta,provider);
     auto text=responseText(reply);tutor.apiReply=reply;return text;
 }
@@ -238,14 +238,13 @@ void work() {
         if(!demo)diaryRequireFreshSearch(resultAnswer);
         DiaryWebAnswer web;
         if(resultAnswer.search) {
-            require(config.value("provider").toString("openai")=="openai","Web search requires OpenAI in this release");
             state("Searching the web...");
             auto searchPayload=diarySearchPayload(resultAnswer.text,config.value("model").toString(),config.value("timezone").toString("UTC"));
             searchPayload.insert("service_tier",config.value("service_tier").toString("default"));
             searchPayload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("low")}});
             if(tutor.enabled)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n"+tutor.profile);
             web=parseDiarySearch(diaryApiRequest(searchPayload,
-                config.value("api_key").toString(),diaryGuard));
+                config.value("api_key").toString(),diaryGuard,false,{},config.value("provider").toString("openai")));
             web.checkedAt=diaryLocalClock(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
             resultAnswer.text=web.text;
         }

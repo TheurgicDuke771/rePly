@@ -33,7 +33,7 @@ inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key
     if(provider!="openai"&&provider!="anthropic")throw std::runtime_error("Unknown AI provider");
     bool claude=provider=="anthropic";
     if(claude&&imageGeneration)throw std::runtime_error("Claude does not generate raster images; use OpenAI or ask for a diagram");
-    auto job=std::make_shared<DiaryNetworkJob>();bool streaming=bool(onDelta)&&!imageGeneration&&!claude;
+    auto job=std::make_shared<DiaryNetworkJob>();bool streaming=bool(onDelta)&&!imageGeneration;
     QJsonObject body=claude?tomClaudePayload(payload):payload;if(streaming)body.insert("stream",true);
     QMetaObject::invokeMethod(diaryNetworkContext(),[job,body,key,imageGeneration,streaming,claude] {
         static auto manager=new QNetworkAccessManager(diaryNetworkContext());
@@ -52,7 +52,7 @@ inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key
         timeout->start(imageGeneration?300000:120000);
         auto cancel=new QTimer(reply);
         QObject::connect(cancel,&QTimer::timeout,reply,[job,reply]{if(job->abort)reply->abort();});cancel->start(25);
-        auto bytes=std::make_shared<QByteArray>();auto parser=std::make_shared<DiaryEventStream>();
+        auto bytes=std::make_shared<QByteArray>();auto parser=std::make_shared<DiaryEventStream>();parser->anthropic=claude;
         auto received=std::make_shared<qint64>(0);
         auto drain=[job,reply,bytes,parser,received,imageGeneration,streaming] {
             auto chunk=reply->readAll();*received+=chunk.size();
