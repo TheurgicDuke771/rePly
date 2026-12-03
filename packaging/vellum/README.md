@@ -27,6 +27,8 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r4 | **Fix:** Claude rejected every request with HTTP 400 because the answer schema used `minimum`/`maximum`. Those keywords are now stripped for Claude. SDK unpacks in the container (`/tmp/rm-sdk`) so macOS bind mounts do not break `tar`. |
 | r5 | Page-changed check compares ink positions, not exact colour (colour e-ink settles after drawing). Dotted template grids no longer push the answer to the bottom of the page. |
 | r6 | Long table titles render as body text. Prompt guidance so chart requests become pictures. Chart label spacing. Replayed notebook history capped at 40 messages. |
+| r7 | Pen speed is configurable in `config.json`: `ink_step_px` (1-8, default 2), `ink_step_us` (0-5000, default 1000), `ink_stroke_us` (0-20000, default 8000). On a Paper Pro, 6 / 300 / 1500 wrote cleanly and about 35-55% faster than the defaults; the gain levels off because xochitl's own handling dominates. |
+| r8 | Prompt: re-derive facts instead of copying earlier answers, no notes about earlier versions inside answers, table ranges must not overlap. |
 
 ## Building
 

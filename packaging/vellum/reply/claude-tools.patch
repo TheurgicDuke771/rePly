@@ -229,10 +229,15 @@ index 9649cbb..1a31700 100644
          auto drain=[job,reply,bytes,parser,received,imageGeneration,streaming] {
              auto chunk=reply->readAll();*received+=chunk.size();
 diff --git a/tablet/src/diary.cpp b/tablet/src/diary.cpp
-index 67f9dd5..770ffac 100644
+index 67f9dd5..30a918b 100644
 --- a/tablet/src/diary.cpp
 +++ b/tablet/src/diary.cpp
-@@ -25,6 +25,7 @@
+@@ -1,3 +1,4 @@
++#include <algorithm>
+ // Ink Diary prototype. GPL-3.0-only. See THIRD_PARTY.md.
+ #include <atomic>
+ #include <mutex>
+@@ -25,6 +26,7 @@
  #include "plot.h"
  #include "api.h"
  #include "images.h"
@@ -240,7 +245,7 @@ index 67f9dd5..770ffac 100644
  #include "diagrams.h"
  #include "webanswer.h"
  #include "markdown.h"
-@@ -37,6 +38,7 @@ static bool diaryCancellationRequested();
+@@ -37,6 +39,7 @@ static bool diaryCancellationRequested();
  #include "zigzag.h"
  #include "feedback.h"
  #include "penaway.h"
@@ -248,7 +253,7 @@ index 67f9dd5..770ffac 100644
  extern "C" char *diary_start(const char *);
  
  namespace {
-@@ -138,10 +140,10 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
+@@ -138,10 +141,10 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
          }}}}}};
      payload.insert("service_tier",config.value("service_tier").toString("default"));
      payload.insert("text",QJsonObject{{"format",diaryAnswerFormat()}});
@@ -257,11 +262,11 @@ index 67f9dd5..770ffac 100644
      tutor.prepare(payload);
      const QString provider=config.value("provider").toString("openai");
 -    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider capability override: No web search or raster-image generation is available in this edition with Claude. For current facts requiring verification, say briefly that web verification requires OpenAI; do not guess. For picture requests explain that raster generation requires OpenAI and offer a supported diagram. Never return kind=search or kind=image. Other supported diagram kinds remain available.");
-+    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider note: with Claude, kind=image pictures are drawn as black-and-white SVG line art in a second step, so text must be the full standalone picture prompt. Also use kind=image when asked to draw a chart, graph or diagram that kind=plot, mermaid and venn cannot make (for example bar charts, pie charts, labelled sketches); the text then lists the exact data and axes. template.title is a short heading of at most six words; never explain or apologise in it. Web search (kind=search) and all other supported diagram kinds are available.");
++    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider note: with Claude, kind=image pictures are drawn as black-and-white SVG line art in a second step, so text must be the full standalone picture prompt. Also use kind=image when asked to draw a chart, graph or diagram that kind=plot, mermaid and venn cannot make (for example bar charts, pie charts, labelled sketches); the text then lists the exact data and axes. template.title is a short heading of at most six words; never explain or apologise in it. Re-derive every fact, number and range from your own knowledge instead of copying earlier answers in the conversation, because earlier answers may contain mistakes; when the learner points out a mistake, give the corrected content directly and never mention earlier versions, corrections or what was missing inside tables, cells or text. Ranges in a table must not overlap and must be consistent with each other. Web search (kind=search) and all other supported diagram kinds are available.");
      auto reply=diaryApiRequest(payload,key,diaryGuard,false,delta,provider);
      auto text=responseText(reply);tutor.apiReply=reply;return text;
  }
-@@ -176,7 +178,7 @@ void work() {
+@@ -176,7 +179,7 @@ void work() {
          require(canvas==screen.size(), "Screen/input coordinates differ; refusing to draw");
          const QRect area=diaryCaptureArea();
          QImage question=questionPixels(screen);
@@ -270,7 +275,7 @@ index 67f9dd5..770ffac 100644
          runOnGuiSync([&]{if(!feedbackRect.isEmpty())last=qMax(last,feedbackRect.bottom()-area.y());});
          require(last>=0, "Write a question on a blank page first");
          int top=area.y()+last+45;
-@@ -190,7 +192,7 @@ void work() {
+@@ -190,7 +193,7 @@ void work() {
              if(pageChecked)return;
              state("Checking page...");
              auto current=capture(temp.path()+"/check.png");auto checked=questionPixels(current);
@@ -279,7 +284,7 @@ index 67f9dd5..770ffac 100644
                  question.save("/tmp/reply-question-before.png");checked.save("/tmp/reply-question-after.png");
                  throw std::runtime_error("Page changed while thinking; tap the wand again");
              }
-@@ -238,14 +240,13 @@ void work() {
+@@ -238,14 +241,13 @@ void work() {
          if(!demo)diaryRequireFreshSearch(resultAnswer);
          DiaryWebAnswer web;
          if(resultAnswer.search) {
@@ -296,7 +301,7 @@ index 67f9dd5..770ffac 100644
              web.checkedAt=diaryLocalClock(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
              resultAnswer.text=web.text;
          }
-@@ -267,9 +268,16 @@ void work() {
+@@ -267,9 +269,16 @@ void work() {
              renderedHtml=renderText(text).html;
          }
          if(resultAnswer.image) {
@@ -316,7 +321,7 @@ index 67f9dd5..770ffac 100644
          }
          runOnGuiSync([&] {
              if(resultAnswer.image || streamed)return;
-@@ -519,7 +527,7 @@ extern "C" char *diary_probe(const char *arg) {
+@@ -519,7 +528,7 @@ extern "C" char *diary_probe(const char *arg) {
              try {
                  QTemporaryDir temp;auto screenshot=capture(temp.path()+"/blank.png");
                  require(screenshot.size()==diaryCanvasSize(),"Portrait required");
@@ -391,6 +396,46 @@ index 46c998c..4d0ad11 100644
 +    }
 +    return image;
 +}
+diff --git a/tablet/src/pathwriter.inc b/tablet/src/pathwriter.inc
+index e540e02..2744d03 100644
+--- a/tablet/src/pathwriter.inc
++++ b/tablet/src/pathwriter.inc
+@@ -15,6 +15,13 @@ QJsonObject drawLetterPaths(const std::vector<QPolygonF> &paths, const QPointF &
+     auto device=openInputDevice({},&error);
+     if(!device)return failure("pen-device-unavailable",error);
+     struct Lift { InputDevice &device; ~Lift(){penUp(device,nullptr);} } lift{*device};
++    // Pen speed is tunable in config.json (ink_step_px, ink_step_us, ink_stroke_us); defaults are the conservative original values.
++    double stepPx=2.0;unsigned stepUs=1000,strokeUs=8000;
++    {QFile f("/home/root/.config/reply/config.json");
++     if(f.open(QIODevice::ReadOnly)){auto c=QJsonDocument::fromJson(f.readAll()).object();
++         stepPx=std::clamp(c.value("ink_step_px").toDouble(2.0),1.0,8.0);
++         stepUs=unsigned(std::clamp(c.value("ink_step_us").toInt(1000),0,5000));
++         strokeUs=unsigned(std::clamp(c.value("ink_stroke_us").toInt(8000),0,20000));}}
+     QElapsedTimer drawTimer;drawTimer.start();
+     for(const auto &path:paths) {
+         if(!diaryGuard())return failure("cancelled","Cancelled or page changed; partial ink may remain");
+@@ -29,17 +36,17 @@ QJsonObject drawLetterPaths(const std::vector<QPolygonF> &paths, const QPointF &
+             // the penpoint timeout. Inspect page/viewport only between strokes;
+             // cancellation remains atomic and responsive during each segment.
+             if(diaryCancellationRequested())return failure("cancelled","Cancelled; partial ink may remain");
+-            // At most two screen pixels between reports, even for a long segment.
+-            int steps=std::max(1,int(std::ceil(QLineF(previous,path[i]).length()/2.0)));
++            // At most stepPx screen pixels between reports, even for a long segment.
++            int steps=std::max(1,int(std::ceil(QLineF(previous,path[i]).length()/stepPx)));
+             for(int step=1;step<=steps;++step) {
+                 if(diaryCancellationRequested())return failure("cancelled","Cancelled; partial ink may remain");
+                 QPointF p=previous+(path[i]-previous)*(double(step)/steps)+offset;
+                 if(!movePen(*device,screenToInput(*device,p,canvas),&error))return failure("pen-write-failed",error);
+-                QThread::usleep(1000);
++                if(stepUs)QThread::usleep(stepUs);
+             }
+             previous=path[i];
+         }
+-        QThread::usleep(8000);
++        if(strokeUs)QThread::usleep(strokeUs);
+         if(!penUp(*device,&error))return failure("pen-write-failed",error);
+     }
+     return QJsonObject{{"ok",true},{"strokes",int(paths.size())},{"points",int(total)},{"elapsedMs",int(drawTimer.elapsed())}};
 diff --git a/tablet/src/stream.h b/tablet/src/stream.h
 index 61cb6b3..2a81047 100644
 --- a/tablet/src/stream.h

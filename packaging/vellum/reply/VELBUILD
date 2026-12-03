@@ -1,7 +1,7 @@
 maintainer="Local Build <local@example.com>"
 pkgname=reply
 pkgver=0.1.0_beta1
-pkgrel=6
+pkgrel=8
 upstream_author="vudh-dev"
 category="apps"
 pkgdesc="Handwrite a question, finish with a zigzag, and OpenAI or Claude answers in editable ink"
@@ -115,7 +115,7 @@ rePly-4851e8d6c9e400957f3afa94070a2d000783971e.tar.gz
 xovi-2b99649f5e4fd6288be7792a8570bd16418adb70.tar.gz
 af34cfbd8ee1bf1111b19cefbd76a3b10ee023fd96e72e285e00cf2e05e2890e02cd6cdd7f236057c7d65abea8c75640dae579483bc20e2cd3331deaaf0b2aa0
 remarkable-production-image-5.8.203-ferrari-public-x86_64-toolchain.sh
-f96a3c8ef9af3270f1e4ca681da5316c8880efe19d5b82e866690ec98ca336e0261b683504f20729a283620b5ff3125c27f60743274016a09918f979999afdf2
+789ff16ca594ec14519cb6eb7a7b181986c56a3c7358f507dd1c86cb0ca740796faf1f7cbd645b238839a152c885eecb819ac5264017484a1489daf9f5e34c3c
 claude-tools.patch
 1bbc4815e1c8c44246a66d91ab8bab1d2b530c220f01e37ff6cc848c9d783c332355d7bf5612d0b0a1e20ccf7ce492ec28b7f050175edaf2726acba474d4c6f0
 reply-config'
