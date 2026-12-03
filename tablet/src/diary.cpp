@@ -36,9 +36,7 @@
 #include "tutor.h"
 static bool diaryCancellationRequested();
 #include "pathwriter.inc"
-#include "zigzag.h"
 #include "feedback.h"
-#include "penaway.h"
 #include "inkcompare.h"
 extern "C" char *diary_start(const char *);
 
@@ -395,20 +393,10 @@ extern "C" char *diary_start(const char *arg) {
 }
 extern "C" char *diary_cancel(const char *) { ++gestureGeneration; cancelled=true; feedbackShow(false); return response(QJsonObject{{"ok",true}}); }
 extern "C" char *diary_status(const char *) {
-    startPenMonitor();
     QFile config(base+"/config.json");
     bool demo=config.open(QIODevice::ReadOnly) && QJsonDocument::fromJson(config.readAll()).object().value("demo_mode").toBool();
     QMutexLocker lock(&stateMutex);
-    return response(QJsonObject{{"busy",busy.load()},{"autoSend",autoSend.load()},{"monitorReady",monitorReady.load()},{"autoDiagnostic",autoDiagnostic()},{"message",message=="ChatGPT" && demo ? "ChatGPT (demo)" : message}});
-}
-extern "C" char *diary_auto(const char *) {
-    startPenMonitor();++gestureGeneration;autoSend=!autoSend.load();
-    QSaveFile file(base+"/interaction.json");
-    if(file.open(QIODevice::WriteOnly)) {
-        file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner);
-        file.write(QJsonDocument(QJsonObject{{"auto_send",autoSend.load()}}).toJson());file.commit();
-    }
-    return response(QJsonObject{{"autoSend",autoSend.load()}});
+    return response(QJsonObject{{"busy",busy.load()},{"message",message=="ChatGPT" && demo ? "ChatGPT (demo)" : message}});
 }
 extern "C" char _xovi_shouldLoad() {
     if (QSysInfo::currentCpuArchitecture() != "arm64") { qWarning() << "[reply] Unsupported CPU" << QSysInfo::currentCpuArchitecture(); return false; }

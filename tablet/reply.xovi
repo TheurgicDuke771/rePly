@@ -28,8 +28,3 @@ with
     xovi-message-broker$version = 1
 end
 
-export diary_auto
-with
-    xovi-message-broker$simpleSignal = "reply$auto"
-    xovi-message-broker$version = 1
-end

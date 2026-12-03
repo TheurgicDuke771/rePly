@@ -1,6 +1,6 @@
 # rePly
 
-**A notebook that writes back.** Handwrite a question on reMarkable Paper Pro, finish with a zigzag, and watch the answer appear as editable black ink.
+**A notebook that writes back.** Handwrite a question on reMarkable Paper Pro, tap the toolbar wand, and watch the answer appear as editable black ink.
 
 ![rePly: handwritten question, zigzag, handwritten answer](docs/reply.png)
 
@@ -11,7 +11,7 @@ rePly connects your paper tablet directly to OpenAI or Claude. The desktop app h
 - Answers handwritten questions and solves problems with worked steps.
 - Draws answers live using medium Fineliner ink, with readable spacing.
 - Renders tables and supported diagrams; continues long answers by scrolling and adding pages.
-- Sends with a zigzag after you lift the pen, or with the toolbar wand.
+- Sends when you tap the toolbar wand (there is no zigzag or auto-send).
 - Keeps simple answers short and gives explanations when needed.
 - No gesture animation in this public edition.
 
@@ -36,7 +36,7 @@ This is an **unsigned beta**. macOS builds are ad-hoc signed, not notarized; Win
 5. Open rePly. Connect with that password and confirm the USB tablet's SSH fingerprint.
 6. Select OpenAI or Claude, enter your **own API key**, choose a model, and install. API usage is billed by your provider; a ChatGPT/Claude subscription is separate.
 7. When prompted, unlock the tablet and open a notebook to finish firmware indexing. The app may restart the tablet interface and require another unlock.
-8. In a disposable notebook, write `What is 7+8?`, then a separate zigzag, and lift the pen. The answer should appear as ink.
+8. In a disposable notebook, write `What is 7+8?` and tap the wand. The answer should appear as ink.
 
 After a reboot, reconnect USB and click **Start**. This beta deliberately uses a temporary startup override. **Return to previous setup** unloads rePly and restores prior startup settings; it does not erase notebooks.
 
