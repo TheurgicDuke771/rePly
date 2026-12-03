@@ -57,7 +57,7 @@ The original tablet pipeline was tested on the author's Paper Pro. The separate 
 | Pictures | Separate OpenAI image call (raster) | Black-and-white SVG line art drawn by Claude, rendered on the tablet |
 | Reasoning effort control | Low / medium / high where supported | Low / medium / high (`output_config.effort`, Claude 4.6+ models) |
 
-Defaults are `gpt-5-mini` at low reasoning and `claude-haiku-5-5`. Model availability depends on your account; you can enter another compatible model ID. The key-check button verifies credentials and looks for the model; it does not prove vision/structured-output compatibility.
+The default is Claude with `claude-haiku-5-5` at low reasoning effort; with OpenAI the default model is `gpt-5-mini`, also at low effort. Model availability depends on your account; you can enter another compatible model ID. The key-check button verifies credentials and looks for the model; it does not prove vision/structured-output compatibility.
 
 This release starts with a generic assistant. It does **not** include the author's personal context, Physics tutor, notebook mappings, lesson history, API keys or wallpaper. Advanced profile/history code remains in the source for contributors but has no setup UI and is not a supported cross-provider feature yet.
 
