@@ -21,6 +21,10 @@ int main(int argc,char **argv){QGuiApplication app(argc,argv);
  assert(tall.image.height()>=rendered.image.height()+5*115);assert(tall.html.count("<tr")==rendered.html.count("<tr"));
 
  t["cell_lines"]=11;failed=false;try{diaryTemplateCellLines(t);}catch(...){failed=true;}assert(failed);
+ // A short title is a heading; a long explanatory title is bold body text, not a huge multi-line heading.
+ t["count"]=1;t["columns"]=QJsonArray{"A"};t["title"]="Wavelengths";assert(diaryTemplateMarkdown("table",t).startsWith("# Wavelengths"));
+ t["title"]="Visible colours and approximate wavelengths (a bar chart is not supported, so here is a table)";
+ {auto long_=diaryTemplateMarkdown("table",t);assert(long_.startsWith("**Visible")&&!long_.startsWith("#"));}
  auto schema=diaryAnswerFormat()["schema"].toObject();assert(schema["required"].toArray().contains("template"));
  std::cout<<"PASS: exact checklist/table counts, literal labels, blank rows, malformed templates rejected\n";
 }

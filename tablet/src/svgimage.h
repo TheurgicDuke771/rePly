@@ -25,6 +25,7 @@ inline QJsonObject diarySvgPayload(const QString &prompt,const QJsonObject &conf
           "use #000, #fff and grays such as #444, #888, #bbb, #ddd. No color. Stroke widths 3 to 8 for outlines. "
           "Draw clear, recognizable line art with strong outlines and simple shading; avoid tiny details. "
           "Text must be at least 28 units high, in font-family=\"sans-serif\". "
+          "Keep every text label clear of lines and of other labels (at least 20 units of space); in charts, stagger or shorten labels instead of letting them touch leader lines. "
           "For comics or manga draw rectangular panels in a clear top-to-bottom reading order with large speech bubbles and the requested dialogue; "
           "follow the requested story and panel count faithfully.\n"
           "Allowed elements only: svg, g, defs, title, desc, path, rect, circle, ellipse, line, polyline, polygon, text, tspan, "

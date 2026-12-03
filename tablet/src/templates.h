@@ -24,7 +24,9 @@ inline QString diaryTemplateMarkdown(const QString &kind,const QJsonObject &t) {
     int count=int(n);
     if(n!=count)throw std::runtime_error("Template needs between 1 and 50 rows");
     QString out;QString title=t.value("title").toString();
-    if(!title.isEmpty())out="# "+diaryTemplateLiteral(title)+"\n\n";
+    // Short titles are headings. A long one (a model that explains itself in the
+    // title) would wrap over several 80 px lines, so write it at body size, bold.
+    if(!title.isEmpty())out=(title.size()>40?"**"+diaryTemplateLiteral(title)+"**":"# "+diaryTemplateLiteral(title))+"\n\n";
     if(kind=="checklist") {
         auto labels=t.value("labels").toArray();
         if(!labels.isEmpty()&&labels.size()!=count)throw std::runtime_error("Checklist label count does not match requested rows; please retry");
