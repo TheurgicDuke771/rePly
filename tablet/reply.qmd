@@ -28,7 +28,7 @@ AFFECT /qt/qml/xofm/libs/toolbar/qml/Toolbar.qml
                         replyState.message = result.message;
                         if (result.busy) replyState.failed = false;
                         if (completed) {
-                            var quiet = /^(Writing continued|Cancelled|Canceled|Page changed|Answer written|Answer added|Web answer|Grayscale image added|Diagram added|Plot added)/i.test(result.message);
+                            var quiet = /^(Writing continued|Cancelled|Canceled|Page changed|Answer written|Answer added|Web answer|Grayscale image added|Diagram added|Plot added|Notebook memory)/i.test(result.message);
                             replyState.failed = !quiet;
                         }
                     } catch (error) {
@@ -43,6 +43,31 @@ AFFECT /qt/qml/xofm/libs/toolbar/qml/Toolbar.qml
         TRAVERSE Item#toolbar > GridLayout#toolLayout
             LOCATE BEFORE Repeater#secondaryTools
             INSERT {
+                ArkControls.ToolButton {
+                    id: replyRememberButton
+                    objectName: "reply-remember-button"
+                    visible: root.expanded
+                    focusPolicy: Qt.NoFocus
+                    background: Item {}
+                    contentItem: Item {
+                        Image {
+                            anchors.centerIn: parent
+                            width: 44
+                            height: 44
+                            source: "file:///home/root/.config/reply/remember.svg"
+                            sourceSize.width: 44
+                            sourceSize.height: 44
+                            opacity: replyState.busy ? 0.4 : 1
+                        }
+                    }
+                    onClicked: {
+                        if (replyState.busy) return;
+                        replyState.failed = false;
+                        replyState.busy = true;
+                        replyBroker.sendSimpleSignal("reply$remember", "");
+                    }
+                    PenInputBlocker { anchors.fill: parent; enabled: true; manager: root.penInput.surfaceManager }
+                }
                 ArkControls.ToolButton {
                     id: replyAnswerButton
                     objectName: "reply-answer-button"

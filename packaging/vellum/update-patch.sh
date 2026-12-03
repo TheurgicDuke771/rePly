@@ -13,6 +13,6 @@ set -eu
 cd "$(git rev-parse --show-toplevel)"
 BASE=4851e8d6c9e400957f3afa94070a2d000783971e # must equal _commit in reply/VELBUILD
 BRANCH="${1:-claude-tools-vellum}"
-git diff "$BASE" "$BRANCH" -- tablet/src tablet/tests tablet/reply.qmd tablet/reply.xovi tablet/reply.map > packaging/vellum/reply/claude-tools.patch
+git diff "$BASE" "$BRANCH" -- tablet/src tablet/tests tablet/reply.qmd tablet/reply.xovi tablet/reply.map tablet/icons > packaging/vellum/reply/claude-tools.patch
 echo "Wrote packaging/vellum/reply/claude-tools.patch from $BRANCH ($(grep -c '^diff --git' packaging/vellum/reply/claude-tools.patch) files)"
 echo "Next: bump pkgrel in packaging/vellum/reply/VELBUILD, then run update-checksums.sh in the vellum checkout."

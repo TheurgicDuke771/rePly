@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <QMap>
+#include <QPointer>
 // Ink Diary prototype. GPL-3.0-only. See THIRD_PARTY.md.
 #include <atomic>
 #include <mutex>
@@ -133,7 +135,7 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
     const QString clockContext=diaryCurrentContext(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
     QJsonObject payload{{"model",model},{"reasoning",QJsonObject{{"effort","low"}}},{"store",false},{"max_output_tokens",8192},{"instructions",prompt},
         {"input",QJsonArray{QJsonObject{{"role","user"},{"content",QJsonArray{
-            QJsonObject{{"type","input_text"},{"text",clockContext+(tutor.enabled ? "Read the latest handwritten contribution and continue this notebook conversation. It may be an answer, drawing, statement or question." : "Read the latest unanswered question on this notebook page.")}},
+            QJsonObject{{"type","input_text"},{"text",clockContext+(tutor.persona ? "Read the latest handwritten contribution and continue this notebook conversation. It may be an answer, drawing, statement or question." : "Read the latest unanswered question on this notebook page.")}},
             QJsonObject{{"type","input_image"},{"detail","high"},
                 {"image_url","data:image/png;base64," + QString::fromLatin1(png.toBase64())}}
         }}}}}};
@@ -243,7 +245,7 @@ void work() {
             auto searchPayload=diarySearchPayload(resultAnswer.text,config.value("model").toString(),config.value("timezone").toString("UTC"));
             searchPayload.insert("service_tier",config.value("service_tier").toString("default"));
             searchPayload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
-            if(tutor.enabled)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n"+tutor.profile);
+            if(tutor.persona)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n"+tutor.profile);
             web=parseDiarySearch(diaryApiRequest(searchPayload,
                 config.value("api_key").toString(),diaryGuard,false,{},config.value("provider").toString("openai")));
             web.checkedAt=diaryLocalClock(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
@@ -391,8 +393,205 @@ extern "C" char *diary_start(const char *arg) {
     std::thread(work).detach();
     return response(QJsonObject{{"ok",true}});
 }
+// ---- Notebook catch-up: read the last N pages into per-page memory notes ----
+// Walks back from the current page with the notebook view's own moveBackward/moveForward slots, takes a
+// screenshot of each page, asks the model for a short note per page, then returns to the starting page.
+static bool rememberStep(const QPointer<QObject> &view,bool back) {
+    bool ok=false;runOnGuiSync([&]{if(view)ok=QMetaObject::invokeMethod(view.data(),back?"moveBackward":"moveForward");});return ok;
+}
+static int rememberIndex(const QPointer<QObject> &view) {
+    int index=-1;runOnGuiSync([&]{if(view)index=view->property("currentPage").toInt();});return index;
+}
+static QString rememberPageId(const QPointer<QObject> &view) {
+    QString id;runOnGuiSync([&]{if(view)id=view->property("currentPageId").toString();});return id;
+}
+// Step the view to an absolute page index (0-based), one page at a time.
+static bool rememberMoveTo(const QPointer<QObject> &view,int target) {
+    int current=rememberIndex(view);
+    for(int guard=0;guard<400&&current>=0&&current!=target;++guard) {
+        if(!rememberStep(view,target<current))return false;
+        int next=current;
+        for(int wait=0;wait<60&&next==current;++wait){QThread::msleep(50);next=rememberIndex(view);}
+        if(next==current)return false;
+        current=next;
+    }
+    return current==target;
+}
+// Wait until a page has finished drawing: two consecutive screenshots must match.
+static QImage rememberSettledShot() {
+    QThread::msleep(900);QImage previous;QElapsedTimer timer;timer.start();
+    for(;;) {
+        QImage image=memoryCapture();
+        if(image.isNull())throw std::runtime_error("Cannot capture pages on this device");
+        if(!previous.isNull()&&diarySameInk(previous,image))return image;
+        previous=image;if(timer.elapsed()>3000)return image;QThread::msleep(300);
+    }
+}
+static void rememberWork() {
+    QElapsedTimer timing;timing.start();
+    QPointer<QObject> view=originView;
+    bool restoreNeeded=false;int origin=-1;
+    try {
+        require(view,"Open a notebook first");
+        QString notebookId;int total=0;
+        runOnGuiSync([&]{if(view){if(auto document=objectProperty(view.data(),"document"))notebookId=document->property("id").toString();total=view->property("pageCount").toInt();}});
+        QFile configFile(base+"/config.json");require(configFile.open(QIODevice::ReadOnly),"Create reply/config.json first");
+        QJsonObject config=QJsonDocument::fromJson(configFile.readAll()).object();
+        const QString key=config.value("api_key").toString(),model=config.value("model").toString(),provider=config.value("provider").toString("openai");
+        require(!key.isEmpty()&&!model.isEmpty(),"Set api_key and model in config.json");
+        const QString stateDir="/home/root/.local/share/reply";
+        DiaryTutorSession memory(base,stateDir,notebookId);
+        require(memory.enabled,"Memory is off for this notebook");
+        origin=rememberIndex(view);require(origin>=0&&total>0,"Cannot read the current page");
+        // The window is the memory_pages pages ending at the current page (the current page and the ones before it).
+        const int top=origin;
+        const int count=qMin(memory.memoryPages,top+1);
+        struct Shot {int index;QString id;QImage image;bool blank;};
+        std::vector<Shot> shots;
+        // Walk back from the current page; the view always returns to where it started.
+        restoreNeeded=true;
+        for(int step=0;step<count;++step) {
+            require(!cancelled,"Cancelled");
+            if(step>0)require(rememberMoveTo(view,top-step),"The notebook did not move to the previous page");
+            state(QString("Reading page %1 of %2...").arg(step+1).arg(count));
+            QImage full=rememberSettledShot();
+            // The toolbar and the page counter are not page content.
+            QImage page=full.copy(QRect(174,120,1353,1880));
+            QImage clean=diaryWithoutSpecks(page);
+            long dark=0;for(int y=0;y<clean.height();y+=2)for(int x=0;x<clean.width();x+=2)if(qGray(clean.pixel(x,y))<128)++dark;
+            qInfo("[reply] Page %d: %ld dark samples",top-step+1,dark);
+            shots.push_back({top-step,rememberPageId(view),page,dark<12});
+        }
+        // Return to the starting page before spending time on the network.
+        require(rememberMoveTo(view,origin),"Could not return to your page; use the notebook's page controls");
+        restoreNeeded=false;
+        qInfo("[reply] Pages captured in %lld ms (%zu pages)",timing.elapsed(),shots.size());
+
+        QDir().mkpath(stateDir+"/notebooks/"+notebookId+"/memories");
+        const QString memoryDir=stateDir+"/notebooks/"+notebookId+"/memories";
+        QMap<int,QString> notes; // page index -> note
+        std::vector<Shot*> toRead;
+        for(auto &shot:shots){if(shot.blank)notes[shot.index]="Blank page.";else toRead.push_back(&shot);}
+        QJsonObject schema{{"type","object"},{"additionalProperties",false},{"required",QJsonArray{"pages"}},
+            {"properties",QJsonObject{{"pages",QJsonObject{{"type","array"},{"items",QJsonObject{{"type","object"},{"additionalProperties",false},
+                {"required",QJsonArray{"page","note"}},{"properties",QJsonObject{{"page",QJsonObject{{"type","integer"}}},{"note",QJsonObject{{"type","string"}}}}}}}}}}}};
+        const size_t batch=5;
+        for(size_t from=0;from<toRead.size();from+=batch) {
+            require(!cancelled,"Cancelled");
+            state(QString("Remembering pages %1 to %2 of %3...").arg(from+1).arg(qMin(from+batch,toRead.size())).arg(toRead.size()));
+            QJsonArray content;QString header="Pages, in order (page numbers as shown in the notebook):";
+            for(size_t i=from;i<toRead.size()&&i<from+batch;++i){
+                QByteArray png;QBuffer buffer(&png);buffer.open(QIODevice::WriteOnly);toRead[i]->image.save(&buffer,"PNG");
+                content.append(QJsonObject{{"type","input_text"},{"text",QString("Page %1:").arg(toRead[i]->index+1)}});
+                content.append(QJsonObject{{"type","input_image"},{"detail","high"},{"image_url","data:image/png;base64,"+QString::fromLatin1(png.toBase64())}});
+            }
+            content.prepend(QJsonObject{{"type","input_text"},{"text",header}});
+            QJsonObject payload{{"model",model},{"reasoning",QJsonObject{{"effort","low"}}},{"store",false},{"max_output_tokens",4096},
+                {"instructions","You index pages of a handwritten notebook so that an assistant can remember them later. For each page image write one note of 2 to 5 plain sentences: the topic or title, the key facts, formulas, decisions, questions and answers, and a brief description of any drawing or diagram. Quote exact figures, names and dates as written. Do not guess unreadable words; write [unclear]. Use the page number given before each image. Plain text only, no Markdown."},
+                {"input",QJsonArray{QJsonObject{{"role","user"},{"content",content}}}},
+                {"text",QJsonObject{{"format",QJsonObject{{"type","json_schema"},{"name","notebook_page_notes"},{"strict",true},{"schema",schema}}}}}};
+            payload.insert("service_tier",config.value("service_tier").toString("default"));
+            auto reply=diaryApiRequest(payload,key,[]{return !cancelled;},false,{},provider);
+            auto doc=QJsonDocument::fromJson(responseText(reply).toUtf8());
+            require(doc.isObject(),"The notes could not be read");
+            for(auto item:doc.object().value("pages").toArray()){auto o=item.toObject();int page=o.value("page").toInt();QString note=o.value("note").toString().trimmed();
+                if(page>=1&&page<=total&&!note.isEmpty())notes[page-1]=note.left(4000);}
+        }
+        // One file per page; only the window just read is kept, so the stated scope is true.
+        for(const auto &old:QDir(memoryDir).entryInfoList({"*.md"},QDir::Files))QFile::remove(old.filePath());
+        const QString stamp=QDateTime::currentDateTimeUtc().toString("yyyy-MM-dd HH:mm 'UTC'");
+        int written=0;
+        for(const auto &shot:shots) {
+            QString note=notes.value(shot.index);if(note.isEmpty())continue;
+            QString body=QString("Page %1 of %2 (read %3, from a screenshot; may be out of date): %4\n").arg(shot.index+1).arg(total).arg(stamp,note);
+            diaryPrivateSave(memoryDir+QString("/page-%1_%2.md").arg(shot.index+1,4,10,QChar('0')).arg(shot.id.left(8)),body.toUtf8());++written;
+        }
+        qInfo("[reply] Notebook memory built: %d pages in %lld ms",written,timing.elapsed());
+        state(QString("Notebook memory updated: %1 pages remembered").arg(written));
+    } catch(const std::exception &error) {
+        if(restoreNeeded&&view&&origin>=0)rememberMoveTo(view,origin); // leave the notebook on the page the user was on
+        qWarning("[reply] Remember failed: %s",error.what());
+        state(QString::fromUtf8(error.what()));
+    }
+    feedbackShow(false);busy=false;
+}
+extern "C" char *diary_remember(const char *) {
+    if(busy.exchange(true))return response(QJsonObject{{"ok",false},{"message","Already busy"}});
+    cancelled=false;
+    bool valid=false;
+    runOnGuiSync([&]{auto context=findActivePage();originController=context.controller;originView=context.documentView;originPage=context.pageId;valid=originController&&originView&&!originPage.isEmpty();});
+    if(!valid){busy=false;state("Open a notebook page first");return response(QJsonObject{{"ok",false}});}
+    state("Reading the notebook...");
+    std::thread(rememberWork).detach();
+    return response(QJsonObject{{"ok",true}});
+}
 extern "C" char *diary_cancel(const char *) { ++gestureGeneration; cancelled=true; feedbackShow(false); return response(QJsonObject{{"ok",true}}); }
+// Developer console for exploring the notebook view on a device. Active only with "debug": true in config.json.
+// Write commands to <config>/probe (separated by ';' or newlines); results go to /tmp/reply-probe.out.
+//   list view|doc|ctrl            properties and methods of that object
+//   get|set <name> [value]        read or write a property (view|doc|ctrl prefix: "get doc id")
+//   call <view|doc|ctrl> <method> [args]   invoke a method with int/text arguments
+//   wait <ms>   |   shot <path.png>   (save what is on the screen)
+QString probeDescribe(QObject *o) {
+    QString out;
+    for(const QMetaObject *m=o->metaObject();m;m=m->superClass()) {
+        out+=QString("class %1\n").arg(QString::fromLatin1(m->className()));
+        for(int i=m->propertyOffset();i<m->propertyCount();++i){auto pr=m->property(i);out+=QString("  prop %1 %2%3\n").arg(QString::fromLatin1(pr.typeName()),QString::fromLatin1(pr.name()),pr.isWritable()?" (rw)":"");}
+        for(int i=m->methodOffset();i<m->methodCount();++i){auto mm=m->method(i);if(mm.access()==QMetaMethod::Private)continue;
+            out+=QString("  %1 %2\n").arg(mm.methodType()==QMetaMethod::Signal?"signal":mm.methodType()==QMetaMethod::Slot?"slot":"method",QString::fromLatin1(mm.methodSignature()));}
+    }
+    return out;
+}
+QString probeRun(const QString &line) {
+    QStringList t=line.trimmed().split(' ',Qt::SkipEmptyParts);if(t.isEmpty())return QString();
+    const QString cmd=t.takeFirst();
+    if(cmd=="wait"){QThread::msleep(t.value(0).toInt());return "waited\n";}
+    if(cmd=="shot"){auto img=memoryCapture();if(img.isNull())return "shot failed\n";img.save(t.value(0));return "saved "+t.value(0)+"\n";}
+    QString out;
+    runOnGuiSync([&]{
+        auto ctx=findActivePage();
+        auto pick=[&](const QString &w)->QObject*{if(w=="view")return ctx.documentView;if(w=="ctrl")return ctx.controller;if(w=="doc")return objectProperty(ctx.documentView,"document");return nullptr;};
+        if(cmd=="list"){QObject *o=pick(t.value(0));out=o?probeDescribe(o):"no such object\n";return;}
+        QObject *o=pick(t.value(0));if(!o){out="usage: "+cmd+" view|doc|ctrl ...\n";return;}
+        if(cmd=="get"){out=o->property(t.value(1).toUtf8().constData()).toString()+"\n";return;}
+        if(cmd=="set"){bool num=false;int n=t.value(2).toInt(&num);bool ok=o->setProperty(t.value(1).toUtf8().constData(),num?QVariant(n):QVariant(t.value(2)));out=QString(ok?"set ok":"set failed")+"\n";return;}
+        if(cmd=="call") {
+            const QString name=t.value(1);QStringList args=t.mid(2);
+            for(const QMetaObject *m=o->metaObject();m;m=m->superClass())for(int i=m->methodOffset();i<m->methodCount();++i) {
+                auto mm=m->method(i);if(QString::fromLatin1(mm.name())!=name||mm.parameterCount()!=args.size()||mm.access()==QMetaMethod::Private)continue;
+                int ints[3]{};QString strs[3];QVariant vars[3];bool bools[3]{};QGenericArgument g[3];
+                for(int a=0;a<args.size()&&a<3;++a) {
+                    int type=mm.parameterType(a);
+                    if(type==QMetaType::Int){ints[a]=args[a].toInt();g[a]=QGenericArgument("int",&ints[a]);}
+                    else if(type==QMetaType::Bool){bools[a]=args[a]=="1"||args[a]=="true";g[a]=QGenericArgument("bool",&bools[a]);}
+                    else if(type==QMetaType::QString){strs[a]=args[a];g[a]=QGenericArgument("QString",&strs[a]);}
+                    else {bool num=false;int n=args[a].toInt(&num);vars[a]=num?QVariant(n):QVariant(args[a]);g[a]=QGenericArgument("QVariant",&vars[a]);}
+                }
+                bool ok=mm.invoke(o,Qt::DirectConnection,g[0],g[1],g[2]);out=QString(ok?"called ":"call failed ")+QString::fromLatin1(mm.methodSignature())+"\n";return;
+            }
+            out="no method "+name+" with "+QString::number(args.size())+" arguments\n";return;
+        }
+        out="unknown command\n";
+    });
+    return out;
+}
+void probeConsole() {
+    static std::atomic<bool> running{false};
+    QFile file(base+"/probe");if(!file.exists())return;
+    QFile config(base+"/config.json");
+    if(!config.open(QIODevice::ReadOnly)||!QJsonDocument::fromJson(config.readAll()).object().value("debug").toBool())return;
+    if(running.exchange(true))return;
+    if(!file.open(QIODevice::ReadOnly)){running=false;return;}
+    QString script=QString::fromUtf8(file.readAll());file.close();QFile::remove(base+"/probe");
+    std::thread([script]{
+        QString out;
+        for(const auto &line:script.split(QRegularExpression("[;\n]"),Qt::SkipEmptyParts))out+="> "+line.trimmed()+"\n"+probeRun(line);
+        QFile result("/tmp/reply-probe.out");if(result.open(QIODevice::WriteOnly|QIODevice::Truncate))result.write(out.toUtf8());
+        running=false;
+    }).detach();
+}
 extern "C" char *diary_status(const char *) {
+    probeConsole();
     QFile config(base+"/config.json");
     bool demo=config.open(QIODevice::ReadOnly) && QJsonDocument::fromJson(config.readAll()).object().value("demo_mode").toBool();
     QMutexLocker lock(&stateMutex);
