@@ -2,7 +2,7 @@
 
 **A notebook that writes back.** Handwrite a question on reMarkable Paper Pro, tap the toolbar wand, and watch the answer appear as editable black ink.
 
-![rePly: handwritten question, zigzag, handwritten answer](docs/reply.png)
+![rePly: handwritten question, handwritten answer](docs/reply.png)
 
 rePly connects your paper tablet directly to OpenAI or Claude. The desktop app handles USB installation and API settings. Once set up, your tablet uses Wi-Fi; your computer can disconnect.
 
@@ -13,6 +13,8 @@ rePly connects your paper tablet directly to OpenAI or Claude. The desktop app h
 - Renders tables and supported diagrams; continues long answers by scrolling and adding pages.
 - Sends when you tap the toolbar wand (there is no zigzag or auto-send).
 - Keeps simple answers short and gives explanations when needed.
+- Answers web questions with sources (Claude web search) and draws charts and pictures as black-and-white line art.
+- Optionally remembers a notebook: background text plus earlier questions and answers (see [notebook context](packaging/vellum/README.md#notebook-context-optional)).
 - No gesture animation in this public edition.
 
 ## Download and install
@@ -39,6 +41,38 @@ This is an **unsigned beta**. macOS builds are ad-hoc signed, not notarized; Win
 8. In a disposable notebook, write `What is 7+8?` and tap the wand. The answer should appear as ink.
 
 After a reboot, reconnect USB and click **Start**. This beta deliberately uses a temporary startup override. **Return to previous setup** unloads rePly and restores prior startup settings; it does not erase notebooks.
+
+## This fork: Claude on a local vellum package
+
+This fork (`TheurgicDuke771/rePly`) adds first-class **Claude** support and packages rePly for [vellum](https://github.com/vellum-dev/vellum) as a **local** package. The vellum package, not the desktop app, carries these changes; the desktop app's bundled payload is still the original build.
+
+What changed compared with upstream `4851e8d`:
+
+- **Claude (Anthropic Messages API):** structured answers, streamed ink, web search with citations, effort via `output_config.effort`, and pictures drawn as SVG and rendered on the tablet. Default model `claude-haiku-5-5`, effort `medium`.
+- **Wand only:** answers start when you tap the toolbar wand. The zigzag detector, pen monitor and auto-send button were removed. Tap the wand again to cancel; a `!` on the wand means the request failed, and the reason is logged as `[reply] Request failed: ...`.
+- **Colour pens and dotted grids:** the page-changed check tolerates colour e-ink settling, and grid specks no longer push the answer to the bottom of the page.
+- **Better tables and charts:** long table titles render as body text, chart requests become pictures, and the prompts ask the model to re-derive facts instead of copying earlier mistakes. Search answers contain only what was asked.
+- **Notebook memory:** per-notebook background and history (text only, newest 40 messages sent to Claude).
+- **Configurable pen speed:** `ink_step_px`, `ink_step_us`, `ink_stroke_us` in `config.json`. A Paper Pro wrote cleanly at 6 / 300 / 1500, about 35-55% faster than the defaults (2 / 1000 / 8000).
+- **On-device tool:** `reply-config` sets provider, key, model, effort and timezone without a restart.
+
+### Install it with vellum (local)
+
+Prerequisites: a Paper Pro on OS 3.29.x with developer mode and SSH, [vellum](https://github.com/vellum-dev/vellum) installed on the tablet, a backup of your notebooks, an Anthropic **API key from the Console**, and Docker plus [vbuild](https://github.com/Eeems/vbuild) 0.0.39 on your computer to build the package.
+
+1. **Build the package** (about 20 minutes; the SDK download is large). Copy `packaging/vellum/reply` into a vellum checkout's `packages/`, create a signing key once and keep it outside this repo, then run `./scripts/update-checksums.sh reply` and `./scripts/build-package.sh reply aarch64`. Full steps, including Apple Silicon, are in [packaging/vellum/README.md](packaging/vellum/README.md#building).
+2. **Install on the tablet:** copy the public key and the `.apk` over SSH, then
+   ```sh
+   mv /home/root/vellum-dev.rsa.pub /home/root/.vellum/etc/apk/keys/   # first time only
+   vellum add /home/root/reply-<version>.apk
+   reply-config                       # provider, API key, model, effort
+   /home/root/xovi/rebuild_hashtable  # first install only
+   /home/root/xovi/start
+   ```
+3. **Change settings later** with `reply-config --effort low|medium|high`, `--model <id>`, `--show`. To feed the key without shell history: `ssh root@<tablet-ip> 'reply-config --provider anthropic --key-stdin' < /path/to/private/key-file`.
+4. **Upgrade:** `vellum add <new apk>` then `/home/root/xovi/start`. After a reboot run `/home/root/xovi/start`; after an OS update run `vellum reenable`.
+
+Never commit the signing key, API keys, passwords, tablet addresses, `config.json` or built `.apk` files. Estimated running cost with Haiku 5.5 is a fraction of a cent per question (web search adds a per-search fee), so a $10 monthly budget goes a long way; set a spend limit in the Anthropic Console.
 
 ## Compatibility
 

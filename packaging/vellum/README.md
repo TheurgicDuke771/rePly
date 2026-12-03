@@ -2,7 +2,7 @@
 
 Packaging for the reMarkable Paper Pro, using [vellum](https://github.com/vellum-dev/vellum). This is a **local** package: it is not in the vellum index, and nothing here should be submitted upstream by an agent (vellum's rules say PRs must be opened by a person).
 
-This branch holds **packaging only**. The Claude source changes live on the `claude-tools-vellum` branch; `reply/claude-tools.patch` is generated from it.
+The Claude source changes live in `tablet/` (originally on `claude-tools-vellum`, now merged into `main`); `reply/claude-tools.patch` is generated from them.
 
 > **Secrets stay out of this repo.** Never commit signing keys (`*.rsa`, `*.rsa.pub`), API keys, passwords, tablet addresses, `config.json`, `agents.json`, `session.json`, built `.apk` files or the downloaded SDK. `.gitignore` here blocks the common names, but check `git status` before every commit.
 
@@ -11,10 +11,10 @@ This branch holds **packaging only**. The Claude source changes live on the `cla
 | Path | What it is |
 | --- | --- |
 | `reply/VELBUILD` | The package recipe. Builds `reply.so` from source in `ghcr.io/toltec-dev/base:v4.0` with reMarkable's public 3.28 ferrari SDK, applies `claude-tools.patch`, and installs under `/home/root/xovi`, `/home/root/.config/reply` and `/home/root/.vellum/bin`. |
-| `reply/claude-tools.patch` | The tablet-side Claude changes (`tablet/src`, `tablet/tests`) against upstream commit `4851e8d`. |
+| `reply/claude-tools.patch` | The tablet-side changes (`tablet/src`, `tablet/tests`, `reply.qmd`, `reply.xovi`, `reply.map`) against upstream commit `4851e8d`. |
 | `reply/reply-config` | The on-device config tool (provider, key, model, effort, timezone). |
-| `update-patch.sh` | Regenerates `claude-tools.patch` from the `claude-tools-vellum` branch. |
-| `run-host-tests.sh` | Compiles and runs the tablet tests on a Linux host with Qt 6 (8 tests, all passing on `claude-tools-vellum`). |
+| `update-patch.sh` | Regenerates `claude-tools.patch` from a branch (default `claude-tools-vellum`; use `main` now that the branches are merged). |
+| `run-host-tests.sh` | Compiles and runs all tablet tests on a Linux host with Qt 6: the 17 C++ tests in `tablet/tests`, `config-model.py` and `append.cjs` (19 checks, all passing on `main`). |
 | `vbuild-apple-silicon.patch` | Two small changes to vbuild 0.0.39 so it runs containers as `linux/amd64` on Apple Silicon. Only needed on an Apple Silicon Mac. |
 
 Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-rebuilder`, `xovi-message-broker` 19.x, `framebuffer-spy` 19.x and `rm-shot>=1.2.0`, and conflicts with `rm1 rm2 rmppm rmppure`. Tested on a Paper Pro with OS 3.29.1.0.
@@ -92,8 +92,11 @@ Run vbuild from source with `PYTHONPATH` (the pip install does not include its `
 
 ## Updating the Claude code
 
-1. Change the source on `claude-tools-vellum` and commit it. Run the host tests with `packaging/vellum/run-host-tests.sh /path/to/rePly` on Linux with Qt 6 (Debian: `g++ pkg-config qt6-base-dev qt6-declarative-dev libqt6svg6-dev`). On macOS without Qt, run it inside a Linux container, for example `docker run --rm -v <rePly checkout>:/rePly:ro -v <this script>:/run.sh:ro debian:bookworm sh -ec '<apt-get install the packages above>; TMPDIR=/tmp sh /run.sh /rePly'`.
-2. `packaging/vellum/update-patch.sh` (from a checkout with that branch).
+1. Change the source under `tablet/` and commit it. Run the tests with `packaging/vellum/run-host-tests.sh /path/to/rePly` on Linux with Qt 6 (Debian/Ubuntu: `g++ pkg-config qt6-base-dev qt6-declarative-dev libqt6svg6-dev python3 nodejs`). On macOS without Qt, run it in a Linux container:
+   ```bash
+   docker run --rm -v "$PWD":/repo:ro ubuntu:24.04 sh -ec 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq g++ pkg-config qt6-base-dev qt6-declarative-dev libqt6svg6-dev python3 nodejs; TMPDIR=/tmp sh /repo/packaging/vellum/run-host-tests.sh /repo'
+   ```
+2. `packaging/vellum/update-patch.sh main` (from a checkout with the change committed).
 3. Bump `pkgrel`, run `update-checksums.sh reply`, build.
 4. Commit the new patch, `VELBUILD` and any docs to this branch.
 
@@ -121,7 +124,19 @@ Set the API key without putting it in shell history or a command line, from a ke
 ssh root@<tablet-ip> 'reply-config --provider anthropic --key-stdin' < /path/to/private/key-file
 ```
 
-Defaults are provider Claude, `claude-haiku-5-5` and effort `medium`. `reply-config --effort low` is noticeably faster (about 1.5 to 2 s less on a question, and pictures take roughly half as long) at some cost on hard maths. Other options: `--show` (the key is masked), `--model`, `--timezone`, `--remove`.
+Defaults are provider Claude, `claude-haiku-5-5` and effort `medium`. Run `reply-config --model claude-sonnet-5-5` for a stronger (and roughly 20x pricier) model. `reply-config --effort low` is noticeably faster (about 1.5 to 2 s less on a question, and pictures take roughly half as long) at some cost on hard maths. Other options: `--show` (the key is masked), `--model`, `--timezone`, `--remove`.
+
+### Pen speed (optional)
+
+Ink is written by replaying pen events. Three optional keys in `/home/root/.config/reply/config.json` tune the speed (no restart; delete them for the defaults):
+
+| Key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `ink_step_px` | 1-8 | 2 | Maximum pixels between pen reports |
+| `ink_step_us` | 0-5000 | 1000 | Pause after each report (microseconds) |
+| `ink_stroke_us` | 0-20000 | 8000 | Pause after each stroke (microseconds) |
+
+On a Paper Pro, `6 / 300 / 1500` wrote cleanly and was 35-55% faster. If strokes look ragged, go back one step.
 
 ## Using it
 
