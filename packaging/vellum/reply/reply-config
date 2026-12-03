@@ -1,0 +1,166 @@
+#!/bin/sh
+# Configure rePly (provider, API key, model, reasoning effort, timezone).
+# Writes /home/root/.config/reply/config.json (mode 600). Run over SSH.
+set -eu
+
+CONFIG_DIR=/home/root/.config/reply
+CONFIG="$CONFIG_DIR/config.json"
+
+usage() {
+	cat <<'EOF'
+Usage: reply-config [options]
+
+With no options, prompts for each setting (current values are defaults).
+
+Options:
+  --provider anthropic|openai   AI provider (default: anthropic)
+  --key-stdin                   Read the API key from stdin (keeps it out of shell history)
+  --model MODEL                 Model ID (default: claude-haiku-5-5; gpt-5-mini for OpenAI)
+  --effort low|medium|high      Reasoning effort (default: medium)
+  --timezone ZONE               IANA timezone, e.g. Europe/London
+  --show                        Print the current settings (key masked)
+  --remove                      Delete the configuration file
+  -h, --help                    Show this help
+
+Changes take effect on the next question; no restart needed.
+EOF
+}
+
+# Values are validated to a restricted character set, so plain sed extraction
+# and printf-based JSON are safe here.
+get() {
+	[ -f "$CONFIG" ] || return 0
+	sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$CONFIG" | head -n 1
+}
+
+mask() {
+	k="$1"
+	[ -n "$k" ] || { echo "(not set)"; return; }
+	n=${#k}
+	[ "$n" -gt 12 ] || { echo "****"; return; }
+	printf '%s…%s\n' "$(printf '%s' "$k" | cut -c1-7)" "$(printf '%s' "$k" | cut -c$((n - 3))-)"
+}
+
+valid_provider() { [ "$1" = openai ] || [ "$1" = anthropic ]; }
+valid_key() {
+	printf '%s' "$1" | grep -Eq '^sk-[A-Za-z0-9_-]{16,512}$' || return 1
+	case "$2" in
+	anthropic) case "$1" in sk-ant-*) ;; *) return 1 ;; esac ;;
+	openai) case "$1" in sk-ant-*) return 1 ;; esac ;;
+	esac
+}
+valid_model() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'; }
+valid_effort() { [ "$1" = low ] || [ "$1" = medium ] || [ "$1" = high ]; }
+valid_tz() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_+/-]{1,64}$'; }
+
+ask() { # prompt default -> answer
+	printf '%s [%s]: ' "$1" "$2" >&2
+	read -r a || a=""
+	[ -n "$a" ] && printf '%s' "$a" || printf '%s' "$2"
+}
+
+ask_secret() {
+	printf '%s: ' "$1" >&2
+	if [ -t 0 ]; then
+		stty -echo
+		trap 'stty echo' EXIT INT TERM
+	fi
+	read -r s || s=""
+	if [ -t 0 ]; then
+		stty echo
+		trap - EXIT INT TERM
+		echo >&2
+	fi
+	printf '%s' "$s"
+}
+
+provider=$(get provider)
+key=$(get api_key)
+model=$(get model)
+effort=$(get reasoning_effort)
+tz=$(get timezone)
+interactive=1
+key_stdin=0
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--provider) provider="$2"; interactive=0; shift 2 ;;
+	--key-stdin) key_stdin=1; interactive=0; shift ;;
+	--model) model="$2"; interactive=0; shift 2 ;;
+	--effort) effort="$2"; interactive=0; shift 2 ;;
+	--timezone) tz="$2"; interactive=0; shift 2 ;;
+	--show)
+		[ -f "$CONFIG" ] || { echo "rePly is not configured. Run: reply-config"; exit 1; }
+		echo "provider:  $(get provider)"
+		echo "api_key:   $(mask "$(get api_key)")"
+		echo "model:     $(get model)"
+		echo "effort:    $(get reasoning_effort)"
+		echo "timezone:  $(get timezone)"
+		exit 0
+		;;
+	--remove) rm -f "$CONFIG"; echo "Removed $CONFIG"; exit 0 ;;
+	-h | --help) usage; exit 0 ;;
+	*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+	esac
+done
+
+old_provider="$provider"
+[ -n "$provider" ] || provider=anthropic
+[ -n "$effort" ] || effort=medium
+if [ -z "$tz" ]; then
+	tz=$(readlink /etc/localtime 2>/dev/null | sed -n 's#.*/zoneinfo/##p')
+	[ -n "$tz" ] || tz=UTC
+fi
+
+if [ "$interactive" = 1 ]; then
+	echo "rePly configuration — API usage is billed by your provider." >&2
+	while :; do
+		provider=$(ask "Provider (anthropic/openai)" "$provider")
+		valid_provider "$provider" && break
+		echo "  Enter anthropic or openai." >&2
+	done
+	[ "$provider" = "$old_provider" ] || { model=""; key=""; }
+	while :; do
+		if [ -n "$key" ]; then
+			new=$(ask_secret "API key (Enter keeps $(mask "$key"))")
+			[ -n "$new" ] || new="$key"
+		else
+			new=$(ask_secret "API key")
+		fi
+		valid_key "$new" "$provider" && { key="$new"; break; }
+		echo "  That does not look like a valid $provider API key." >&2
+	done
+	[ -n "$model" ] || { [ "$provider" = anthropic ] && model=claude-haiku-5-5 || model=gpt-5-mini; }
+	while :; do
+		model=$(ask "Model ID" "$model")
+		valid_model "$model" && break
+		echo "  Invalid model ID." >&2
+	done
+	while :; do
+		effort=$(ask "Reasoning effort (low/medium/high)" "$effort")
+		valid_effort "$effort" && break
+	done
+	while :; do
+		tz=$(ask "Timezone" "$tz")
+		valid_tz "$tz" && break
+	done
+else
+	if [ "$key_stdin" = 1 ]; then
+		read -r key || true
+	fi
+	[ -n "$model" ] || { [ "$provider" = anthropic ] && model=claude-haiku-5-5 || model=gpt-5-mini; }
+fi
+
+valid_provider "$provider" || { echo "Invalid provider: $provider" >&2; exit 1; }
+valid_key "$key" "$provider" || { echo "Missing or invalid $provider API key (use --key-stdin)" >&2; exit 1; }
+valid_model "$model" || { echo "Invalid model: $model" >&2; exit 1; }
+valid_effort "$effort" || { echo "Invalid effort: $effort" >&2; exit 1; }
+valid_tz "$tz" || { echo "Invalid timezone: $tz" >&2; exit 1; }
+
+umask 077
+mkdir -p "$CONFIG_DIR"
+printf '{"provider":"%s","api_key":"%s","model":"%s","reasoning_effort":"%s","service_tier":"default","timezone":"%s","demo_mode":false}\n' \
+	"$provider" "$key" "$model" "$effort" "$tz" >"$CONFIG.new"
+chmod 600 "$CONFIG.new"
+mv "$CONFIG.new" "$CONFIG"
+echo "Saved $CONFIG ($provider, $model, effort $effort). Takes effect on the next question." >&2

@@ -1,0 +1,28 @@
+diff --git a/vbuild/abuild.py b/vbuild/abuild.py
+index c1ac906..fe0c5ba 100644
+--- a/vbuild/abuild.py
++++ b/vbuild/abuild.py
+@@ -95,7 +95,10 @@ def abuild(
+                 distfiles: {"bind": "/var/cache/distfiles", "mode": "rw"},
+                 abuilddir: {"bind": "/root/.abuild", "mode": "ro"},
+             },
++            # local patch: on Apple Silicon run builder (and nested builds) as linux/amd64
++            **({"platform": os.environ["VBUILD_PLATFORM"]} if os.environ.get("VBUILD_PLATFORM") else {}),
+             "environment": {
++                **({"DOCKER_DEFAULT_PLATFORM": os.environ["VBUILD_PLATFORM"]} if os.environ.get("VBUILD_PLATFORM") else {}),
+                 "CARCH": os.environ.get("CARCH", "noarch"),
+                 "SOURCE_DATE_EPOCH": os.environ.get("SOURCE_DATE_EPOCH", "0"),
+                 "REPODEST": "/dist",
+diff --git a/vbuild/containers.py b/vbuild/containers.py
+index e5a4ead..87520d7 100644
+--- a/vbuild/containers.py
++++ b/vbuild/containers.py
+@@ -36,7 +36,7 @@ def pull(
+         logs = client.images.pull(repository, tag, stream=True)  # pyright: ignore[reportUnknownMemberType]
+ 
+     else:
+-        logs = client.api.pull(repository, tag, stream=True, decode=True)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
++        logs = client.api.pull(repository, tag, stream=True, decode=True, platform=os.environ.get("VBUILD_PLATFORM") or None)  # local patch: Apple Silicon needs linux/amd64
+ 
+     assert isinstance(logs, Generator), f"Not a generator: {logs}"
+     for x in logs:  # pyright: ignore[reportUnknownVariableType]
