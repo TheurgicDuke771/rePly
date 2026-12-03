@@ -139,7 +139,7 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
         }}}}}};
     payload.insert("service_tier",config.value("service_tier").toString("default"));
     payload.insert("text",QJsonObject{{"format",diaryAnswerFormat()}});
-    payload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("low")}});
+    payload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
     tutor.prepare(payload);
     const QString provider=config.value("provider").toString("openai");
     if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider note: with Claude, kind=image pictures are drawn as black-and-white SVG line art in a second step, so text must be the full standalone picture prompt. Web search (kind=search) and all other supported diagram kinds are available.");
@@ -242,7 +242,7 @@ void work() {
             state("Searching the web...");
             auto searchPayload=diarySearchPayload(resultAnswer.text,config.value("model").toString(),config.value("timezone").toString("UTC"));
             searchPayload.insert("service_tier",config.value("service_tier").toString("default"));
-            searchPayload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("low")}});
+            searchPayload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
             if(tutor.enabled)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n"+tutor.profile);
             web=parseDiarySearch(diaryApiRequest(searchPayload,
                 config.value("api_key").toString(),diaryGuard,false,{},config.value("provider").toString("openai")));

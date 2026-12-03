@@ -56,8 +56,9 @@ inline QJsonObject tomClaudePayload(const QJsonObject &p) {
     // Reasoning effort. Current Claude models think adaptively by default;
     // effort controls how much. Older models reject the parameter.
     QString effort=p.value("reasoning").toObject().value("effort").toString();
-    // Default to low: several current Claude models otherwise default to medium.
-    if(effort.isEmpty()||effort=="minimal")effort="low";
+    // rePly defaults to medium; "minimal" (OpenAI-only) maps to low.
+    if(effort.isEmpty())effort="medium";
+    if(effort=="minimal")effort="low";
     if((effort=="low"||effort=="medium"||effort=="high") && !tomClaudeLegacyModel(model))
         outputConfig.insert("effort",effort);
 

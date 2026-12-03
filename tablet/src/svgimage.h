@@ -16,7 +16,7 @@
 inline QJsonObject diarySvgPayload(const QString &prompt,const QJsonObject &config) {
     if(prompt.trimmed().isEmpty() || prompt.size()>12000)throw std::runtime_error("Picture prompt is empty or too long");
     return {{"model",config.value("model")},{"max_output_tokens",24000},
-        {"reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("low")}}},
+        {"reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}}},
         {"instructions",QString(
           "You draw pictures for a black-and-white e-ink paper notebook. Reply with ONE complete SVG document and nothing else: "
           "no prose, no Markdown, no code fences. Start with <svg and end with </svg>.\n"
