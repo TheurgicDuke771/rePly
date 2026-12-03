@@ -31,6 +31,8 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r8 | Prompt: re-derive facts instead of copying earlier answers, no notes about earlier versions inside answers, table ranges must not overlap. |
 | r9 | **Auto-send removed:** no pen monitor, zigzag detector or auto-send toolbar button; answers start only from the wand. Failed requests are logged (`[reply] Request failed: ...`). The patch now also covers `reply.qmd`, `reply.xovi` and `reply.map`. |
 | r10 | Web-search answers give only what was asked (no side notes about items outside the question's criteria). |
+| r11-r12 | **Per-notebook memory** (folder per notebook, scope stated to the model, legacy `agents.json` adopted once) and the **book** toolbar button that reads pages and writes page notes. Optional debug console (`"debug": true`). |
+| r13-r14 | The reader goes backward only: the current page and the `memory_pages - 1` pages before it. Page stepping waits for the page to change. r14: a page is skipped as blank only if it has almost no ink (dark samples < 12); the count is logged per page (`[reply] Page N: ... dark samples`). |
 
 ## Building
 
@@ -142,22 +144,34 @@ On a Paper Pro, `6 / 300 / 1500` wrote cleanly and was 35-55% faster. If strokes
 
 Write a question, then tap the **wand** button in the toolbar. rePly reads the latest unanswered question on the page and writes the answer below it. Tap the wand again while it is working to cancel. There is no zigzag or auto-send (removed in r9). A failed request shows a `!` on the wand.
 
-## Notebook context (optional)
+## Notebook memory (per notebook)
 
-rePly normally sends only a screenshot of the visible page. Notebook mode adds a text file of background and replays earlier questions and answers from that notebook (text only, no screenshots):
+Every notebook that you ask a question in gets its own folder; nothing needs mapping.
 
-1. Find the notebook ID: open it on the tablet, then `journalctl -u xochitl | grep "Opening document in unlocked mode"`.
-2. Map it to an agent name (lowercase letters, digits, `-`, `_`):
-   `/home/root/.config/reply/agents.json` → `{"<notebook-id>": "notes"}`
-3. Write the background in `/home/root/.config/reply/agents/notes/tutor-context.md`.
-4. History is kept in `/home/root/.local/share/reply/agents/notes/` and capped at the newest 40 messages when sent to Claude.
+```
+/home/root/.config/reply/notebooks/<notebook-id>/agent.json   settings
+/home/root/.config/reply/notebooks/<notebook-id>/context.md   optional background / persona
+/home/root/.local/share/reply/notebooks/<notebook-id>/recent/    earlier questions and answers (text only)
+/home/root/.local/share/reply/notebooks/<notebook-id>/memories/  page-NNNN_<pageid>.md notes
+```
 
-Notebooks without a mapping behave exactly as before. These files hold personal text, so they stay on the tablet.
+`agent.json` keys: `memory` (false turns memory off for this notebook), `recent_exchanges` (default 20, 1-100) and `memory_pages` (default 25, 1-100).
+
+**What the model remembers**, and is told in every request: the newest `recent_exchanges` question and answer pairs, plus the page notes for at most the last `memory_pages` pages. It is told that anything else is not remembered and that the notes may be out of date. A non-empty `context.md` also switches on the personal-assistant behaviour.
+
+**Page notes:** tap the **book** button (left of the wand). rePly reads the current page and the pages before it (backward only, up to `memory_pages`), sends the screenshots to Claude in batches of five, writes the notes and returns to your page. It takes about a minute for 16 pages and costs a few cents at Haiku prices. Old notes for the notebook are replaced. Wait for "Notebook memory updated" before writing.
+
+Older setups with `agents.json` (notebook id mapped to a name) are adopted once into the new layout. These files hold personal text and stay on the tablet.
+
+### Debug console (optional)
+
+With `"debug": true` in `config.json`, commands written to `/home/root/.config/reply/probe` (`list|get|set|call|wait|shot`) are run against the notebook view and answered in `/tmp/reply-probe.out`. Leave it off normally.
 
 ## Logs and diagnostics
 
 - `journalctl -u xochitl -f | grep '\[reply\]'`: capture, answer ready, page check, writing, finished. Failed requests log `[reply] Request failed: <reason>` (r9 and later).
 - A failure shows as a `!` on the wand and, from r9, its reason is in the log. Before r9 nothing was logged; reproduce against the API from your computer to see the HTTP error text.
+- Memory reader: `[reply] Pages captured ...`, `[reply] Page N: ... dark samples`, `[reply] Notebook memory built ...`, `[reply] Remember failed: ...`.
 - `/tmp/reply-question-before.png` and `-after.png` on the tablet are saved when the page changed during an answer.
 
 ## Known limits
