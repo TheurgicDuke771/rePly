@@ -54,7 +54,7 @@ The original tablet pipeline was tested on the author's Paper Pro. The separate 
 | Text, tables, supported local diagrams | Yes | Yes |
 | Live ink output | Yes | Yes (streamed) |
 | Web search | Supported, model permitting | Yes, Anthropic server-side web search tool |
-| Raster image generation | Separate OpenAI image call | No (Claude does not generate raster images) |
+| Pictures | Separate OpenAI image call (raster) | Black-and-white SVG line art drawn by Claude, rendered on the tablet |
 | Reasoning effort control | Low / medium / high where supported | Low / medium / high (`output_config.effort`, Claude 4.6+ models) |
 
 Defaults are `gpt-5-mini` at low reasoning and `claude-haiku-5-5`. Model availability depends on your account; you can enter another compatible model ID. The key-check button verifies credentials and looks for the model; it does not prove vision/structured-output compatibility.

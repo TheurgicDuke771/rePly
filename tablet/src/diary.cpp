@@ -25,6 +25,7 @@
 #include "plot.h"
 #include "api.h"
 #include "images.h"
+#include "svgimage.h"
 #include "diagrams.h"
 #include "webanswer.h"
 #include "markdown.h"
@@ -141,7 +142,7 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
     payload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("low")}});
     tutor.prepare(payload);
     const QString provider=config.value("provider").toString("openai");
-    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider capability override: Raster-image generation is not available with Claude. For picture requests explain that raster generation requires OpenAI and offer a supported diagram. Never return kind=image. Web search (kind=search) and all other supported diagram kinds remain available.");
+    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider note: with Claude, kind=image pictures are drawn as black-and-white SVG line art in a second step, so text must be the full standalone picture prompt. Web search (kind=search) and all other supported diagram kinds are available.");
     auto reply=diaryApiRequest(payload,key,diaryGuard,false,delta,provider);
     auto text=responseText(reply);tutor.apiReply=reply;return text;
 }
@@ -266,9 +267,16 @@ void work() {
             renderedHtml=renderText(text).html;
         }
         if(resultAnswer.image) {
-            require(config.value("provider").toString("openai")=="openai","Image generation requires OpenAI in this release");
-            state("Generating grayscale image...");
-            ink=diaryDecodeImage(diaryApiRequest(diaryImagePayload(text,config),config.value("api_key").toString(),diaryGuard,true),width);
+            const QString provider=config.value("provider").toString("openai");
+            if(provider=="anthropic") {
+                // Claude has no raster image model: it draws the picture as SVG line art.
+                state("Drawing picture...");
+                auto drawing=diaryApiRequest(diarySvgPayload(text,config),config.value("api_key").toString(),diaryGuard,false,{},provider,300000);
+                ink=diaryRenderSvg(diarySvgFromResponse(drawing),width);
+            } else {
+                state("Generating grayscale image...");
+                ink=diaryDecodeImage(diaryApiRequest(diaryImagePayload(text,config),config.value("api_key").toString(),diaryGuard,true),width);
+            }
         }
         runOnGuiSync([&] {
             if(resultAnswer.image || streamed)return;

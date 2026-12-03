@@ -29,13 +29,13 @@ struct DiaryNetworkJob {
 };
 inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key,
         const std::function<bool()> &valid,bool imageGeneration=false,
-        const std::function<void(const QString&)> &onDelta={},const QString &provider="openai") {
+        const std::function<void(const QString&)> &onDelta={},const QString &provider="openai",int timeoutMs=0) {
     if(provider!="openai"&&provider!="anthropic")throw std::runtime_error("Unknown AI provider");
     bool claude=provider=="anthropic";
     if(claude&&imageGeneration)throw std::runtime_error("Claude does not generate raster images; use OpenAI or ask for a diagram");
     auto job=std::make_shared<DiaryNetworkJob>();bool streaming=bool(onDelta)&&!imageGeneration;
     QJsonObject body=claude?tomClaudePayload(payload):payload;if(streaming)body.insert("stream",true);
-    QMetaObject::invokeMethod(diaryNetworkContext(),[job,body,key,imageGeneration,streaming,claude] {
+    QMetaObject::invokeMethod(diaryNetworkContext(),[job,body,key,imageGeneration,streaming,claude,timeoutMs] {
         static auto manager=new QNetworkAccessManager(diaryNetworkContext());
         QNetworkRequest request(QUrl(claude ? "https://api.anthropic.com/v1/messages" : imageGeneration ? "https://api.openai.com/v1/images/generations" : "https://api.openai.com/v1/responses"));
 #ifdef DIARY_API_TEST_URL
@@ -49,7 +49,7 @@ inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key
         reply->setReadBufferSize(65536);
         auto timeout=new QTimer(reply);timeout->setSingleShot(true);
         QObject::connect(timeout,&QTimer::timeout,reply,&QNetworkReply::abort);
-        timeout->start(imageGeneration?300000:120000);
+        timeout->start(timeoutMs>0?timeoutMs:(imageGeneration?300000:120000));
         auto cancel=new QTimer(reply);
         QObject::connect(cancel,&QTimer::timeout,reply,[job,reply]{if(job->abort)reply->abort();});cancel->start(25);
         auto bytes=std::make_shared<QByteArray>();auto parser=std::make_shared<DiaryEventStream>();parser->anthropic=claude;
