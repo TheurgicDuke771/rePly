@@ -45,9 +45,6 @@ int main(){
  // Page notes appear with their own page limit.
  QDir().mkpath(nbState+"/notebooks/small/memories");diaryPrivateSave(nbState+"/notebooks/small/memories/p1.md","Page 3: a circuit diagram");
  DiaryTutorSession noted(cfg,nbState,"small");assert(noted.scopeNote().contains("PAGE NOTES")&&noted.scopeNote().contains("Page 3: a circuit diagram")&&noted.scopeNote().contains("last 10 pages"));
- // The page-reading window defaults to the notebook's last pages; agent.json can ask for the pages ending at the current one.
- QDir().mkpath(cfg+"/notebooks/cur");diaryPrivateSave(cfg+"/notebooks/cur/agent.json",R"({"memory_window":"current"})");
- DiaryTutorSession cur(cfg,nbState,"cur");assert(cur.memoryWindowCurrent&&!freshAgain.memoryWindowCurrent&&!small.memoryWindowCurrent);
  // Memory can be switched off per notebook; ids and agent names are validated.
  QDir().mkpath(cfg+"/notebooks/off");diaryPrivateSave(cfg+"/notebooks/off/agent.json",R"({"memory":false})");
  DiaryTutorSession off(cfg,nbState,"off");assert(!off.enabled);

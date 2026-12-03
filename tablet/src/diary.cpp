@@ -443,14 +443,13 @@ static void rememberWork() {
         DiaryTutorSession memory(base,stateDir,notebookId);
         require(memory.enabled,"Memory is off for this notebook");
         origin=rememberIndex(view);require(origin>=0&&total>0,"Cannot read the current page");
-        // The window is the newest pages of the notebook (its last pages) unless agent.json says "memory_window": "current".
-        const int top=memory.memoryWindowCurrent?origin:total-1;
+        // The window is the memory_pages pages ending at the current page (the current page and the ones before it).
+        const int top=origin;
         const int count=qMin(memory.memoryPages,top+1);
         struct Shot {int index;QString id;QImage image;bool blank;};
         std::vector<Shot> shots;
-        // Walk from the window's last page back to its first; the view always returns to where it started.
+        // Walk back from the current page; the view always returns to where it started.
         restoreNeeded=true;
-        require(rememberMoveTo(view,top),"The notebook did not move to its last page");
         for(int step=0;step<count;++step) {
             require(!cancelled,"Cancelled");
             if(step>0)require(rememberMoveTo(view,top-step),"The notebook did not move to the previous page");
