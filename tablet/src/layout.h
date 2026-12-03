@@ -66,3 +66,29 @@ inline int lastInkRow(const QImage &source) {
     }
     return -1;
 }
+
+// Dotted template grids are drawn as 1-2 pixel specks of full-strength black,
+// so lastInkRow() would take the grid's last dot for "the last line of ink" and
+// place the answer at the bottom of the page. Handwriting is far thicker. Keep a
+// dark pixel only if it belongs to a 2x2 block of dark pixels (specks become
+// white). Used where the answer position is chosen; lastInkRow() itself still
+// counts single pixels.
+inline QImage diaryWithoutSpecks(const QImage &source) {
+    if(source.isNull()) return source;
+    QImage image=source.convertToFormat(QImage::Format_RGB32);
+    const int w=image.width(),h=image.height();
+    std::vector<unsigned char> dark(size_t(w)*h,0),keep(size_t(w)*h,0);
+    for(int y=0;y<h;++y) {
+        const QRgb *row=reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for(int x=0;x<w;++x) dark[size_t(y)*w+x]=qGray(row[x])<210;
+    }
+    for(int y=0;y+1<h;++y) for(int x=0;x+1<w;++x) {
+        size_t i=size_t(y)*w+x;
+        if(dark[i]&&dark[i+1]&&dark[i+w]&&dark[i+w+1]) keep[i]=keep[i+1]=keep[i+w]=keep[i+w+1]=1;
+    }
+    for(int y=0;y<h;++y) {
+        QRgb *row=reinterpret_cast<QRgb *>(image.scanLine(y));
+        for(int x=0;x<w;++x) if(dark[size_t(y)*w+x]&&!keep[size_t(y)*w+x]) row[x]=qRgb(255,255,255);
+    }
+    return image;
+}

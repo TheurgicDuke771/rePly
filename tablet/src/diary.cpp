@@ -38,6 +38,7 @@ static bool diaryCancellationRequested();
 #include "zigzag.h"
 #include "feedback.h"
 #include "penaway.h"
+#include "inkcompare.h"
 extern "C" char *diary_start(const char *);
 
 namespace {
@@ -142,7 +143,7 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
     payload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
     tutor.prepare(payload);
     const QString provider=config.value("provider").toString("openai");
-    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider note: with Claude, kind=image pictures are drawn as black-and-white SVG line art in a second step, so text must be the full standalone picture prompt. Web search (kind=search) and all other supported diagram kinds are available.");
+    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider note: with Claude, kind=image pictures are drawn as black-and-white SVG line art in a second step, so text must be the full standalone picture prompt. Also use kind=image when asked to draw a chart, graph or diagram that kind=plot, mermaid and venn cannot make (for example bar charts, pie charts, labelled sketches); the text then lists the exact data and axes. template.title is a short heading of at most six words; never explain or apologise in it. Web search (kind=search) and all other supported diagram kinds are available.");
     auto reply=diaryApiRequest(payload,key,diaryGuard,false,delta,provider);
     auto text=responseText(reply);tutor.apiReply=reply;return text;
 }
@@ -177,7 +178,7 @@ void work() {
         require(canvas==screen.size(), "Screen/input coordinates differ; refusing to draw");
         const QRect area=diaryCaptureArea();
         QImage question=questionPixels(screen);
-        int last=lastInkRow(question);
+        int last=lastInkRow(diaryWithoutSpecks(question));
         runOnGuiSync([&]{if(!feedbackRect.isEmpty())last=qMax(last,feedbackRect.bottom()-area.y());});
         require(last>=0, "Write a question on a blank page first");
         int top=area.y()+last+45;
@@ -191,7 +192,7 @@ void work() {
             if(pageChecked)return;
             state("Checking page...");
             auto current=capture(temp.path()+"/check.png");auto checked=questionPixels(current);
-            if(current.size()!=screen.size() || checked!=question) {
+            if(current.size()!=screen.size() || !diarySameInk(checked,question)) {
                 question.save("/tmp/reply-question-before.png");checked.save("/tmp/reply-question-after.png");
                 throw std::runtime_error("Page changed while thinking; tap the wand again");
             }
@@ -526,7 +527,7 @@ extern "C" char *diary_probe(const char *arg) {
             try {
                 QTemporaryDir temp;auto screenshot=capture(temp.path()+"/blank.png");
                 require(screenshot.size()==diaryCanvasSize(),"Portrait required");
-                int top=qMax(250,lastInkRow(screenshot.copy(diaryCaptureArea()))+45);
+                int top=qMax(250,lastInkRow(diaryWithoutSpecks(screenshot.copy(diaryCaptureArea())))+45);
                 QImage ink;runOnGuiSync([&]{int id=QFontDatabase::addApplicationFont(base+"/Caveat.ttf");
                     ink=renderDiaryMarkdown("Alexander Graham Bell.\n\nThe answer is 42.",QFontDatabase::applicationFontFamilies(id).first(),900).image;});
                 require(top+ink.height()<1930,"Scroll to empty space or open a blank page for the Fineliner sample");
