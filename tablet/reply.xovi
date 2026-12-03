@@ -27,4 +27,8 @@ with
     xovi-message-broker$simpleSignal = "reply$probe"
     xovi-message-broker$version = 1
 end
-
+export diary_remember
+with
+    xovi-message-broker$simpleSignal = "reply$remember"
+    xovi-message-broker$version = 1
+end
