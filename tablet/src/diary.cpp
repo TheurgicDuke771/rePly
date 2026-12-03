@@ -392,7 +392,72 @@ extern "C" char *diary_start(const char *arg) {
     return response(QJsonObject{{"ok",true}});
 }
 extern "C" char *diary_cancel(const char *) { ++gestureGeneration; cancelled=true; feedbackShow(false); return response(QJsonObject{{"ok",true}}); }
+// Developer console for exploring the notebook view on a device. Active only with "debug": true in config.json.
+// Write commands to <config>/probe (separated by ';' or newlines); results go to /tmp/reply-probe.out.
+//   list view|doc|ctrl            properties and methods of that object
+//   get|set <name> [value]        read or write a property (view|doc|ctrl prefix: "get doc id")
+//   call <view|doc|ctrl> <method> [args]   invoke a method with int/text arguments
+//   wait <ms>   |   shot <path.png>   (save what is on the screen)
+QString probeDescribe(QObject *o) {
+    QString out;
+    for(const QMetaObject *m=o->metaObject();m;m=m->superClass()) {
+        out+=QString("class %1\n").arg(QString::fromLatin1(m->className()));
+        for(int i=m->propertyOffset();i<m->propertyCount();++i){auto pr=m->property(i);out+=QString("  prop %1 %2%3\n").arg(QString::fromLatin1(pr.typeName()),QString::fromLatin1(pr.name()),pr.isWritable()?" (rw)":"");}
+        for(int i=m->methodOffset();i<m->methodCount();++i){auto mm=m->method(i);if(mm.access()==QMetaMethod::Private)continue;
+            out+=QString("  %1 %2\n").arg(mm.methodType()==QMetaMethod::Signal?"signal":mm.methodType()==QMetaMethod::Slot?"slot":"method",QString::fromLatin1(mm.methodSignature()));}
+    }
+    return out;
+}
+QString probeRun(const QString &line) {
+    QStringList t=line.trimmed().split(' ',Qt::SkipEmptyParts);if(t.isEmpty())return QString();
+    const QString cmd=t.takeFirst();
+    if(cmd=="wait"){QThread::msleep(t.value(0).toInt());return "waited\n";}
+    if(cmd=="shot"){auto img=memoryCapture();if(img.isNull())return "shot failed\n";img.save(t.value(0));return "saved "+t.value(0)+"\n";}
+    QString out;
+    runOnGuiSync([&]{
+        auto ctx=findActivePage();
+        auto pick=[&](const QString &w)->QObject*{if(w=="view")return ctx.documentView;if(w=="ctrl")return ctx.controller;if(w=="doc")return objectProperty(ctx.documentView,"document");return nullptr;};
+        if(cmd=="list"){QObject *o=pick(t.value(0));out=o?probeDescribe(o):"no such object\n";return;}
+        QObject *o=pick(t.value(0));if(!o){out="usage: "+cmd+" view|doc|ctrl ...\n";return;}
+        if(cmd=="get"){out=o->property(t.value(1).toUtf8().constData()).toString()+"\n";return;}
+        if(cmd=="set"){bool num=false;int n=t.value(2).toInt(&num);bool ok=o->setProperty(t.value(1).toUtf8().constData(),num?QVariant(n):QVariant(t.value(2)));out=QString(ok?"set ok":"set failed")+"\n";return;}
+        if(cmd=="call") {
+            const QString name=t.value(1);QStringList args=t.mid(2);
+            for(const QMetaObject *m=o->metaObject();m;m=m->superClass())for(int i=m->methodOffset();i<m->methodCount();++i) {
+                auto mm=m->method(i);if(QString::fromLatin1(mm.name())!=name||mm.parameterCount()!=args.size()||mm.access()==QMetaMethod::Private)continue;
+                int ints[3]{};QString strs[3];QVariant vars[3];bool bools[3]{};QGenericArgument g[3];
+                for(int a=0;a<args.size()&&a<3;++a) {
+                    int type=mm.parameterType(a);
+                    if(type==QMetaType::Int){ints[a]=args[a].toInt();g[a]=QGenericArgument("int",&ints[a]);}
+                    else if(type==QMetaType::Bool){bools[a]=args[a]=="1"||args[a]=="true";g[a]=QGenericArgument("bool",&bools[a]);}
+                    else if(type==QMetaType::QString){strs[a]=args[a];g[a]=QGenericArgument("QString",&strs[a]);}
+                    else {bool num=false;int n=args[a].toInt(&num);vars[a]=num?QVariant(n):QVariant(args[a]);g[a]=QGenericArgument("QVariant",&vars[a]);}
+                }
+                bool ok=mm.invoke(o,Qt::DirectConnection,g[0],g[1],g[2]);out=QString(ok?"called ":"call failed ")+QString::fromLatin1(mm.methodSignature())+"\n";return;
+            }
+            out="no method "+name+" with "+QString::number(args.size())+" arguments\n";return;
+        }
+        out="unknown command\n";
+    });
+    return out;
+}
+void probeConsole() {
+    static std::atomic<bool> running{false};
+    QFile file(base+"/probe");if(!file.exists())return;
+    QFile config(base+"/config.json");
+    if(!config.open(QIODevice::ReadOnly)||!QJsonDocument::fromJson(config.readAll()).object().value("debug").toBool())return;
+    if(running.exchange(true))return;
+    if(!file.open(QIODevice::ReadOnly)){running=false;return;}
+    QString script=QString::fromUtf8(file.readAll());file.close();QFile::remove(base+"/probe");
+    std::thread([script]{
+        QString out;
+        for(const auto &line:script.split(QRegularExpression("[;\n]"),Qt::SkipEmptyParts))out+="> "+line.trimmed()+"\n"+probeRun(line);
+        QFile result("/tmp/reply-probe.out");if(result.open(QIODevice::WriteOnly|QIODevice::Truncate))result.write(out.toUtf8());
+        running=false;
+    }).detach();
+}
 extern "C" char *diary_status(const char *) {
+    probeConsole();
     QFile config(base+"/config.json");
     bool demo=config.open(QIODevice::ReadOnly) && QJsonDocument::fromJson(config.readAll()).object().value("demo_mode").toBool();
     QMutexLocker lock(&stateMutex);
