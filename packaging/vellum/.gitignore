@@ -1,0 +1,31 @@
+# Nothing secret or generated belongs in this branch. Keep it that way.
+
+# Signing keys (private AND public: the tablet trusts the public one, the repo does not need it)
+*.rsa
+*.rsa.pub
+*.pem
+*.key
+keys/
+
+# API keys, passwords, tablet config and history
+*api-key*
+*apikey*
+*pass*
+*password*
+*secret*
+*credential*
+.env
+.env.*
+config.json
+interaction.json
+agents.json
+session.json
+
+# Build output and downloaded SDKs
+*.apk
+dist/
+src/
+pkg/
+*.log
+*.sh.part
+remarkable-production-image-*

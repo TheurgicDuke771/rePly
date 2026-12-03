@@ -1,0 +1,121 @@
+maintainer="Local Build <local@example.com>"
+pkgname=reply
+pkgver=0.1.0_beta1
+pkgrel=6
+upstream_author="vudh-dev"
+category="apps"
+pkgdesc="Handwrite a question, finish with a zigzag, and OpenAI or Claude answers in editable ink"
+url="https://github.com/vudh-dev/rePly"
+arch="aarch64"
+license="GPL-3.0-only"
+# Native ink insertion uses undocumented 3.29 xochitl APIs; Paper Pro (ferrari) only.
+depends="
+	!rm1
+	!rm2
+	!rmppm
+	!rmppure
+	remarkable-os>=3.29
+	remarkable-os<3.30
+	xovi
+	qt-resource-rebuilder
+	xovi-message-broker>=19
+	xovi-message-broker<20
+	framebuffer-spy>=19
+	framebuffer-spy<20
+	rm-shot>=1.2.0
+"
+_commit="4851e8d6c9e400957f3afa94070a2d000783971e"
+_xovi_commit="2b99649f5e4fd6288be7792a8570bd16418adb70"
+_sdk_ver="3.28.0.172"
+_sdk="remarkable-production-image-5.8.203-ferrari-public-x86_64-toolchain.sh"
+readmeurl="https://raw.githubusercontent.com/$upstream_author/rePly/$_commit/README.md"
+source="
+rePly-$_commit.tar.gz::https://github.com/$upstream_author/rePly/archive/$_commit.tar.gz
+xovi-$_xovi_commit.tar.gz::https://github.com/asivery/xovi/archive/$_xovi_commit.tar.gz
+$_sdk::https://storage.googleapis.com/remarkable-codex-toolchain/$_sdk_ver/$_sdk
+claude-tools.patch
+reply-config
+"
+options="!check !fhs !strip"
+# default_prepare applies claude-tools.patch (-p1) inside builddir.
+builddir="$srcdir/rePly-$_commit"
+
+image="ghcr.io/toltec-dev/base:v4.0"
+
+build() {
+	set -e
+	# The SDK installer's relocation step needs file(1).
+	if ! command -v file >/dev/null 2>&1; then
+		apt-get update -qq
+		apt-get install -y -qq --no-install-recommends file >/dev/null
+	fi
+	sh "$srcdir"/$_sdk -y -d /tmp/rm-sdk >"$srcdir"/sdk-install.log
+	export SDK_ENV
+	SDK_ENV=$(ls /tmp/rm-sdk/environment-setup-* | head -n 1)
+	export XOVI_REPO="$srcdir/xovi-$_xovi_commit"
+	cd "$builddir"/tablet
+	rm -f bin/reply.so bin/config-model
+	bash build.sh
+	rm -rf /tmp/rm-sdk
+}
+
+package() {
+	cd "$builddir"/tablet
+	install -Dm644 bin/reply.so \
+		"$pkgdir"/home/root/xovi/extensions.d/reply.so
+	install -Dm644 reply.qmd \
+		"$pkgdir"/home/root/xovi/exthome/qt-resource-rebuilder/reply.qmd
+	install -Dm755 "$srcdir"/reply-config \
+		"$pkgdir"/home/root/.vellum/bin/reply-config
+	install -Dm644 -t "$pkgdir"/home/root/.config/reply \
+		fonts/Caveat.ttf fonts/DejaVuSansMono.ttf \
+		icons/detect.svg icons/detect-active.svg icons/wand.svg
+	install -Dm644 fonts/OFL.txt "$pkgdir"/home/root/.vellum/share/licenses/reply/Caveat-OFL.txt
+	install -Dm644 fonts/DejaVu-LICENSE.txt "$pkgdir"/home/root/.vellum/share/licenses/reply/DejaVu-LICENSE.txt
+}
+
+postinstall() {
+	cat <<'EOF'
+======================================================
+  rePly installed. Next steps:
+   1. reply-config            (provider, API key, model)
+   2. /home/root/xovi/rebuild_hashtable
+   3. /home/root/xovi/start
+  Test in a disposable notebook: write "What is 7+8?",
+  then a zigzag, and lift the pen.
+  If the rePly desktop app runtime is active, click
+  Return to previous setup in that app first.
+======================================================
+EOF
+}
+
+postupgrade() {
+	echo "rePly upgraded. Restart xochitl to load it: /home/root/xovi/start"
+}
+
+postosupgrade() {
+	postinstall
+}
+
+predeinstall() {
+	if [ "$VELLUM_PURGE" = "1" ]; then
+		rm -f /home/root/.config/reply/config.json /home/root/.config/reply/config.json.new
+		rm -rf /home/root/.local/share/reply
+	fi
+}
+
+postdeinstall() {
+	if [ "$VELLUM_PURGE" = "1" ]; then
+		rmdir /home/root/.config/reply 2>/dev/null || true
+	fi
+}
+sha512sums='d1aa05ff7ad8fe7f0535912f933f2f2b52bfabda4d99789d46aea7ec1f264e53002c95cf9972ce75d0fa47ec0b9060478f574606a98e4a0fe8746a0ee3f8ab7c
+rePly-4851e8d6c9e400957f3afa94070a2d000783971e.tar.gz
+16da61d90f58de2d65767354269162f63be4340046bb091a6295250ac3766121d9442dd33cd7da5de3d88174c8533b083dc1732f9e13e7f328e4029c90b6609c
+xovi-2b99649f5e4fd6288be7792a8570bd16418adb70.tar.gz
+af34cfbd8ee1bf1111b19cefbd76a3b10ee023fd96e72e285e00cf2e05e2890e02cd6cdd7f236057c7d65abea8c75640dae579483bc20e2cd3331deaaf0b2aa0
+remarkable-production-image-5.8.203-ferrari-public-x86_64-toolchain.sh
+f96a3c8ef9af3270f1e4ca681da5316c8880efe19d5b82e866690ec98ca336e0261b683504f20729a283620b5ff3125c27f60743274016a09918f979999afdf2
+claude-tools.patch
+1bbc4815e1c8c44246a66d91ab8bab1d2b530c220f01e37ff6cc848c9d783c332355d7bf5612d0b0a1e20ccf7ce492ec28b7f050175edaf2726acba474d4c6f0
+reply-config'

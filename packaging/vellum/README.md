@@ -1,0 +1,150 @@
+# rePly as a local vellum package
+
+Packaging for the reMarkable Paper Pro, using [vellum](https://github.com/vellum-dev/vellum). This is a **local** package: it is not in the vellum index, and nothing here should be submitted upstream by an agent (vellum's rules say PRs must be opened by a person).
+
+This branch holds **packaging only**. The Claude source changes live on the `claude-tools-vellum` branch; `reply/claude-tools.patch` is generated from it.
+
+> **Secrets stay out of this repo.** Never commit signing keys (`*.rsa`, `*.rsa.pub`), API keys, passwords, tablet addresses, `config.json`, `agents.json`, `session.json`, built `.apk` files or the downloaded SDK. `.gitignore` here blocks the common names, but check `git status` before every commit.
+
+## What is here
+
+| Path | What it is |
+| --- | --- |
+| `reply/VELBUILD` | The package recipe. Builds `reply.so` from source in `ghcr.io/toltec-dev/base:v4.0` with reMarkable's public 3.28 ferrari SDK, applies `claude-tools.patch`, and installs under `/home/root/xovi`, `/home/root/.config/reply` and `/home/root/.vellum/bin`. |
+| `reply/claude-tools.patch` | The tablet-side Claude changes (`tablet/src`, `tablet/tests`) against upstream commit `4851e8d`. |
+| `reply/reply-config` | The on-device config tool (provider, key, model, effort, timezone). |
+| `update-patch.sh` | Regenerates `claude-tools.patch` from the `claude-tools-vellum` branch. |
+| `run-host-tests.sh` | Compiles and runs the tablet tests on a Linux host with Qt 6 (8 tests, all passing on `claude-tools-vellum`). |
+| `vbuild-apple-silicon.patch` | Two small changes to vbuild 0.0.39 so it runs containers as `linux/amd64` on Apple Silicon. Only needed on an Apple Silicon Mac. |
+
+Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-rebuilder`, `xovi-message-broker` 19.x, `framebuffer-spy` 19.x and `rm-shot>=1.2.0`, and conflicts with `rm1 rm2 rmppm rmppure`. Tested on a Paper Pro with OS 3.29.1.0.
+
+## Version history
+
+| pkgrel | Change |
+| --- | --- |
+| r3 | First build. Claude web search, streaming ink, effort, SVG pictures. |
+| r4 | **Fix:** Claude rejected every request with HTTP 400 because the answer schema used `minimum`/`maximum`. Those keywords are now stripped for Claude. SDK unpacks in the container (`/tmp/rm-sdk`) so macOS bind mounts do not break `tar`. |
+| r5 | Page-changed check compares ink positions, not exact colour (colour e-ink settles after drawing). Dotted template grids no longer push the answer to the bottom of the page. |
+| r6 | Long table titles render as body text. Prompt guidance so chart requests become pictures. Chart label spacing. Replayed notebook history capped at 40 messages. |
+
+## Building
+
+You need Docker (or Podman), `openssl`, and [vbuild](https://github.com/Eeems/vbuild) 0.0.39. The build downloads the ~500 MB SDK and pinned rePly and xovi sources.
+
+### 1. Get a vellum checkout and put the package in it
+
+```bash
+git clone https://github.com/vellum-dev/vellum.git
+cp -r packaging/vellum/reply vellum/packages/
+```
+
+### 2. Signing key (keep it outside this repo)
+
+`vellum/scripts/build-package.sh` uses `vellum/keys/vellum-dev.rsa` if present and otherwise generates one. The tablet must trust the matching public key, and it must be the *same* key for every rebuild, or the tablet will refuse upgrades. Keep one copy somewhere private and copy it into the vellum checkout's `keys/` folder (that folder is in the vellum checkout, not in rePly):
+
+```bash
+mkdir -p vellum/keys
+openssl genrsa -out vellum/keys/vellum-dev.rsa 4096
+openssl rsa -in vellum/keys/vellum-dev.rsa -pubout -out vellum/keys/vellum-dev.rsa.pub
+chmod 600 vellum/keys/vellum-dev.rsa
+```
+
+Note that `build-package.sh` also copies the key into `~/.config/vbuild/`.
+
+### 3. Refresh checksums, then build
+
+```bash
+cd vellum
+./scripts/update-checksums.sh reply     # whenever the patch or any source changed
+./scripts/build-package.sh reply aarch64
+# result: dist/aarch64/reply-<version>.apk
+```
+
+Bump `pkgrel` in `reply/VELBUILD` for every build you will install, so vellum treats it as an upgrade.
+
+### Linux (x86_64)
+
+Install the vbuild release binary (`vbuild-x86_64-glibc` from the 0.0.39 release) into your `PATH` and run the commands above. Nothing else is needed.
+
+### macOS on Apple Silicon
+
+The vbuild release binary is x86_64 Linux and the reMarkable SDK is an x86_64 toolchain, so on an Apple Silicon Mac you need extra steps. This is what worked:
+
+```bash
+brew install bash                    # vbuild parses VELBUILD via `declare -p`; macOS bash 3.2 breaks it
+git clone --branch 0.0.39 https://github.com/Eeems/vbuild.git
+git -C vbuild apply /path/to/rePly/packaging/vellum/vbuild-apple-silicon.patch
+python3 -m venv venv && ./venv/bin/pip install ./vbuild   # installs the dependencies
+cat > vbuild-wrapper <<'EOF'
+#!/bin/sh
+PATH=/opt/homebrew/bin:$PATH PYTHONPATH=/path/to/vbuild exec /path/to/venv/bin/python -m vbuild "$@"
+EOF
+chmod +x vbuild-wrapper && ln -s "$PWD/vbuild-wrapper" /somewhere/on/PATH/vbuild
+export VBUILD_PLATFORM=linux/amd64   # amd64 containers under emulation; slower
+```
+
+Run vbuild from source with `PYTHONPATH` (the pip install does not include its `cli` package). Start Docker Desktop first. Expect a build to take roughly 15 to 20 minutes, mostly the SDK download, the SDK install and the emulated compile.
+
+## Updating the Claude code
+
+1. Change the source on `claude-tools-vellum` and commit it. Run the host tests with `packaging/vellum/run-host-tests.sh /path/to/rePly` on Linux with Qt 6 (Debian: `g++ pkg-config qt6-base-dev qt6-declarative-dev libqt6svg6-dev`). On macOS without Qt, run it inside a Linux container, for example `docker run --rm -v <rePly checkout>:/rePly:ro -v <this script>:/run.sh:ro debian:bookworm sh -ec '<apt-get install the packages above>; TMPDIR=/tmp sh /run.sh /rePly'`.
+2. `packaging/vellum/update-patch.sh` (from a checkout with that branch).
+3. Bump `pkgrel`, run `update-checksums.sh reply`, build.
+4. Commit the new patch, `VELBUILD` and any docs to this branch.
+
+## Installing on the tablet
+
+Prerequisites: developer mode, SSH, vellum installed, notebooks backed up, an Anthropic **API key from the Console** (a subscription login is not accepted for third-party tools). Use your own tablet address in place of `<tablet-ip>` and do not write it into this repo.
+
+```bash
+scp vellum/keys/vellum-dev.rsa.pub vellum/dist/aarch64/reply-*.apk root@<tablet-ip>:/home/root/
+ssh root@<tablet-ip>
+# on the tablet:
+mv /home/root/vellum-dev.rsa.pub /home/root/.vellum/etc/apk/keys/     # first time only
+vellum update
+vellum add /home/root/reply-<version>.apk
+reply-config                               # interactive; or see below
+/home/root/xovi/rebuild_hashtable          # first install only
+/home/root/xovi/start                      # restarts the UI with xovi
+```
+
+Upgrades only need `vellum add <new apk>` and `/home/root/xovi/start`. After a reboot run `/home/root/xovi/start`; after an OS update run `vellum reenable`.
+
+Set the API key without putting it in shell history or a command line, from a key file kept outside the repo (permissions `600`):
+
+```bash
+ssh root@<tablet-ip> 'reply-config --provider anthropic --key-stdin' < /path/to/private/key-file
+```
+
+Defaults are provider Claude, `claude-haiku-5-5` and effort `medium`. `reply-config --effort low` is noticeably faster (about 1.5 to 2 s less on a question, and pictures take roughly half as long) at some cost on hard maths. Other options: `--show` (the key is masked), `--model`, `--timezone`, `--remove`.
+
+## Using it
+
+Write a question, draw **one** zigzag below it, then lift the pen well away from the screen (more than a few cm) and leave the screen alone until the answer starts. Touching the screen cancels the request. The wand button sends manually.
+
+## Notebook context (optional)
+
+rePly normally sends only a screenshot of the visible page. Notebook mode adds a text file of background and replays earlier questions and answers from that notebook (text only, no screenshots):
+
+1. Find the notebook ID: open it on the tablet, then `journalctl -u xochitl | grep "Opening document in unlocked mode"`.
+2. Map it to an agent name (lowercase letters, digits, `-`, `_`):
+   `/home/root/.config/reply/agents.json` → `{"<notebook-id>": "notes"}`
+3. Write the background in `/home/root/.config/reply/agents/notes/tutor-context.md`.
+4. History is kept in `/home/root/.local/share/reply/agents/notes/` and capped at the newest 40 messages when sent to Claude.
+
+Notebooks without a mapping behave exactly as before. These files hold personal text, so they stay on the tablet.
+
+## Logs and diagnostics
+
+- `journalctl -u xochitl -f | grep '\[reply\]'`: zigzag detected, auto-send, capture, answer ready, streaming ink, finished.
+- An error appears only as a status icon on the wand, not in the log. If a request fails, reproduce it against the API from your computer with the same payload to see the HTTP error text.
+- `/tmp/reply-question-before.png` and `-after.png` on the tablet are saved when the page changed during an answer.
+
+## Known limits
+
+- Pictures are drawn by Claude as black-and-white SVG and inserted as an **image**, not as handwriting. Size and style come from the SVG.
+- Tables and code are 34 px, body text 60 px, headings up to 80 px.
+- Answers are placed below the last ink on the page. Very long answers auto-scroll the page.
+- Paper Pro only, OS 3.29.x only.
+- Not published to the vellum index.

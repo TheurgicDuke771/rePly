@@ -1,0 +1,830 @@
+diff --git a/tablet/src/anthropic.h b/tablet/src/anthropic.h
+index 31abe78..3d793de 100644
+--- a/tablet/src/anthropic.h
++++ b/tablet/src/anthropic.h
+@@ -1,7 +1,49 @@
+ #pragma once
+ #include <QJsonObject>
+ #include <QJsonArray>
++#include <QJsonDocument>
++#include <QString>
++#include <QStringList>
++#include <functional>
+ #include <stdexcept>
++
++// Claude (Anthropic Messages API) adapter.
++//
++// The rest of rePly speaks an OpenAI Responses-shaped request/response. This
++// header translates in both directions so Claude supports the same features:
++//   * web search      -> Anthropic server-side web_search tool, with citations
++//                        mapped to Responses-style url_citation annotations
++//   * reasoning effort-> output_config.effort (low/medium/high)
++//   * streaming       -> Messages SSE events accumulated into a full message,
++//                        text deltas forwarded live so ink appears while
++//                        Claude is still writing.
++
++// Models that predate the effort parameter / dynamic-filtering web search.
++inline bool tomClaudeLegacyModel(const QString &model) {
++    return model.startsWith("claude-3") || model.contains("-4-5") || model.contains("-4-1") ||
++           model.contains("-4-0") || model=="claude-opus-4" || model=="claude-sonnet-4" || model.contains("-4-2025");
++}
++// web_search_20260209 (dynamic filtering) is available on Opus/Sonnet/Fable/Mythos
++// 4.6+; Haiku and older models use the basic variant.
++inline QString tomClaudeWebSearchType(const QString &model) {
++    if(model.contains("haiku") || tomClaudeLegacyModel(model)) return "web_search_20250305";
++    return "web_search_20260209";
++}
++
++// Anthropic structured outputs reject numeric range keywords ("minimum",
++// "maximum", ...) with HTTP 400. The app re-validates every range itself, so
++// drop them (recursively) from the schema sent to Claude.
++inline QJsonValue tomClaudeSchema(const QJsonValue &v) {
++    static const QStringList unsupported{"minimum","maximum","exclusiveMinimum","exclusiveMaximum","multipleOf"};
++    if(v.isObject()) {
++        QJsonObject out;auto o=v.toObject();
++        for(auto it=o.begin();it!=o.end();++it)if(!unsupported.contains(it.key()))out.insert(it.key(),tomClaudeSchema(it.value()));
++        return out;
++    }
++    if(v.isArray()) {QJsonArray out;for(auto item:v.toArray())out.append(tomClaudeSchema(item));return out;}
++    return v;
++}
++
+ // Convert our internal Responses-shaped request into Anthropic Messages.
+ inline QJsonObject tomClaudePayload(const QJsonObject &p) {
+     QJsonArray messages;
+@@ -20,15 +62,135 @@ inline QJsonObject tomClaudePayload(const QJsonObject &p) {
+         }
+         if(!content.isEmpty())messages.append(QJsonObject{{"role",role},{"content",content}});
+     }
+-    QJsonObject result{{"model",p.value("model")},{"max_tokens",p.value("max_output_tokens").toInt(8192)},
+-        {"system",p.value("instructions")},{"messages",messages}};
++    // Notebook-agent mode replays saved history with every request, and OpenAI's
++    // server-side compaction setting does not exist for Claude, so bound it here:
++    // keep the newest messages (the last one is the current request with the page
++    // image) and make sure the conversation still starts with a user message.
++    constexpr int maxMessages=40;
++    while(messages.size()>maxMessages)messages.removeFirst();
++    while(messages.size()>1&&messages.first().toObject().value("role").toString()!="user")messages.removeFirst();
++
++    const QString model=p.value("model").toString();
++    QString system=p.value("instructions").toString();
++    QJsonObject outputConfig;
+     auto schema=p.value("text").toObject().value("format").toObject().value("schema").toObject();
+-    if(!schema.isEmpty())result.insert("output_config",QJsonObject{{"format",QJsonObject{{"type","json_schema"},{"schema",schema}}}});
++    if(!schema.isEmpty())outputConfig.insert("format",QJsonObject{{"type","json_schema"},{"schema",tomClaudeSchema(schema)}});
++
++    // Reasoning effort. Current Claude models think adaptively by default;
++    // effort controls how much. Older models reject the parameter.
++    QString effort=p.value("reasoning").toObject().value("effort").toString();
++    // rePly defaults to medium; "minimal" (OpenAI-only) maps to low.
++    if(effort.isEmpty())effort="medium";
++    if(effort=="minimal")effort="low";
++    if((effort=="low"||effort=="medium"||effort=="high") && !tomClaudeLegacyModel(model))
++        outputConfig.insert("effort",effort);
++
++    // Thinking spends output tokens; leave headroom above the visible answer.
++    int maxTokens=p.value("max_output_tokens").toInt(8192);
++    if(effort=="high")maxTokens=qMax(maxTokens,32000);
++    else if(effort=="medium")maxTokens=qMax(maxTokens,16000);
++
++    // Tools: translate the Responses web_search tool to Anthropic's server tool.
++    QJsonArray tools;bool search=false;
++    for(auto tv:p.value("tools").toArray()) {
++        auto t=tv.toObject();
++        if(t.value("type").toString()=="web_search") {
++            tools.append(QJsonObject{{"type",tomClaudeWebSearchType(model)},{"name","web_search"},{"max_uses",5}});
++            search=true;
++        }
++    }
++    QJsonObject result{{"model",model},{"max_tokens",maxTokens},{"messages",messages}};
++    if(!tools.isEmpty()) {
++        result.insert("tools",tools);
++        // Forced tool_choice ("any") is rejected by current models; steer via the prompt.
++        if(p.value("tool_choice").toString()=="required" && search)
++            system+="\nYou must call the web_search tool at least once before answering. Never answer from memory alone.";
++    }
++    if(!system.isEmpty())result.insert("system",system);
++    if(!outputConfig.isEmpty())result.insert("output_config",outputConfig);
+     return result;
+ }
++
++// Number of Unicode code points (the Responses API annotation index unit).
++inline int tomCodePoints(const QString &s) {return int(s.toUcs4().size());}
++
++// Normalize an Anthropic message into the Responses shape the app consumes.
+ inline QJsonObject tomClaudeResponse(const QJsonObject &p) {
+-    if(p.value("stop_reason").toString()!="end_turn")throw std::runtime_error("Claude response incomplete or refused; retry with a shorter request");
+-    QString text;for(auto v:p.value("content").toArray()){auto c=v.toObject();if(c.value("type")=="text")text+=c.value("text").toString();}
++    const QString stop=p.value("stop_reason").toString();
++    if(stop=="refusal")throw std::runtime_error("Claude declined this request");
++    if(stop=="max_tokens")throw std::runtime_error("Claude answer hit the length limit; ask a narrower question or lower reasoning effort");
++    if(stop=="pause_turn")throw std::runtime_error("Claude web search took too many steps; please retry");
++    if(stop!="end_turn")throw std::runtime_error("Claude response incomplete or refused; retry with a shorter request");
++
++    QString text;QJsonArray annotations;QJsonArray output;
++    bool searchCalled=false,searchOk=false;
++    for(auto v:p.value("content").toArray()){
++        auto c=v.toObject();auto type=c.value("type").toString();
++        if(type=="server_tool_use" && c.value("name").toString()=="web_search")searchCalled=true;
++        else if(type=="web_search_tool_result") {
++            // Success: content is an array of results. Error: an object with error_code.
++            if(c.value("content").isArray())searchOk=true;
++            // Text before a search result is narration ("Let me search..."), not the answer.
++            text.clear();annotations=QJsonArray();
++        } else if(type=="text") {
++            text+=c.value("text").toString();
++            int at=tomCodePoints(text);
++            for(auto cv:c.value("citations").toArray()) {
++                auto cite=cv.toObject();
++                if(cite.value("type").toString()!="web_search_result_location")continue;
++                // Point-insert the marker at the end of the cited text span.
++                annotations.append(QJsonObject{{"type","url_citation"},{"url",cite.value("url")},{"title",cite.value("title")},
++                    {"start_index",at},{"end_index",at}});
++            }
++        }
++    }
+     if(text.trimmed().isEmpty())throw std::runtime_error("Claude returned no answer");
+-    return {{"status","completed"},{"usage",p.value("usage")},{"output",QJsonArray{QJsonObject{{"type","message"},{"role","assistant"},{"content",QJsonArray{QJsonObject{{"type","output_text"},{"text",text}}}}}}}};
++    if(searchCalled)output.append(QJsonObject{{"type","web_search_call"},{"status",searchOk?"completed":"failed"}});
++    QJsonObject content{{"type","output_text"},{"text",text}};
++    if(!annotations.isEmpty())content.insert("annotations",annotations);
++    output.append(QJsonObject{{"type","message"},{"role","assistant"},{"content",QJsonArray{content}}});
++    return {{"status","completed"},{"usage",p.value("usage")},{"output",output}};
+ }
++
++// Accumulates a streamed Messages response (SSE "data:" JSON events) into the
++// same message object a non-streaming request returns.
++class TomClaudeStream {
++    QJsonArray blocks;QJsonObject message;QJsonObject usage;
++public:
++    QJsonObject completed;bool failed=false;
++    void event(const QJsonObject &e,const std::function<void(const QString&)> &delta) {
++        const QString type=e.value("type").toString();
++        if(type=="message_start") {
++            message=e.value("message").toObject();usage=message.value("usage").toObject();blocks=QJsonArray();
++        } else if(type=="content_block_start") {
++            int index=e.value("index").toInt(-1);
++            if(index<0||index>4096)throw std::runtime_error("Invalid Claude stream block");
++            while(blocks.size()<=index)blocks.append(QJsonObject());
++            blocks[index]=e.value("content_block").toObject();
++        } else if(type=="content_block_delta") {
++            int index=e.value("index").toInt(-1);
++            if(index<0||index>=blocks.size())throw std::runtime_error("Invalid Claude stream delta");
++            auto block=blocks[index].toObject();auto d=e.value("delta").toObject();auto dt=d.value("type").toString();
++            if(dt=="text_delta") {
++                QString piece=d.value("text").toString();
++                block.insert("text",block.value("text").toString()+piece);
++                blocks[index]=block;
++                if(!piece.isEmpty())delta(piece);
++                return;
++            }
++            if(dt=="citations_delta") {
++                auto list=block.value("citations").toArray();list.append(d.value("citation"));block.insert("citations",list);
++            } else if(dt=="input_json_delta") {
++                block.insert("partial_json",block.value("partial_json").toString()+d.value("partial_json").toString());
++            } // thinking_delta / signature_delta: reasoning is not shown on paper.
++            blocks[index]=block;
++        } else if(type=="message_delta") {
++            auto d=e.value("delta").toObject();
++            for(auto it=d.begin();it!=d.end();++it)message.insert(it.key(),it.value());
++            auto u=e.value("usage").toObject();for(auto it=u.begin();it!=u.end();++it)usage.insert(it.key(),it.value());
++        } else if(type=="message_stop") {
++            message.insert("content",blocks);message.insert("usage",usage);completed=message;
++        } else if(type=="error") failed=true;
++        // ping and content_block_stop carry nothing we need.
++    }
++};
+diff --git a/tablet/src/api.h b/tablet/src/api.h
+index 9649cbb..1a31700 100644
+--- a/tablet/src/api.h
++++ b/tablet/src/api.h
+@@ -29,13 +29,13 @@ struct DiaryNetworkJob {
+ };
+ inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key,
+         const std::function<bool()> &valid,bool imageGeneration=false,
+-        const std::function<void(const QString&)> &onDelta={},const QString &provider="openai") {
++        const std::function<void(const QString&)> &onDelta={},const QString &provider="openai",int timeoutMs=0) {
+     if(provider!="openai"&&provider!="anthropic")throw std::runtime_error("Unknown AI provider");
+     bool claude=provider=="anthropic";
+     if(claude&&imageGeneration)throw std::runtime_error("Claude does not generate raster images; use OpenAI or ask for a diagram");
+-    auto job=std::make_shared<DiaryNetworkJob>();bool streaming=bool(onDelta)&&!imageGeneration&&!claude;
++    auto job=std::make_shared<DiaryNetworkJob>();bool streaming=bool(onDelta)&&!imageGeneration;
+     QJsonObject body=claude?tomClaudePayload(payload):payload;if(streaming)body.insert("stream",true);
+-    QMetaObject::invokeMethod(diaryNetworkContext(),[job,body,key,imageGeneration,streaming,claude] {
++    QMetaObject::invokeMethod(diaryNetworkContext(),[job,body,key,imageGeneration,streaming,claude,timeoutMs] {
+         static auto manager=new QNetworkAccessManager(diaryNetworkContext());
+         QNetworkRequest request(QUrl(claude ? "https://api.anthropic.com/v1/messages" : imageGeneration ? "https://api.openai.com/v1/images/generations" : "https://api.openai.com/v1/responses"));
+ #ifdef DIARY_API_TEST_URL
+@@ -49,10 +49,10 @@ inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key
+         reply->setReadBufferSize(65536);
+         auto timeout=new QTimer(reply);timeout->setSingleShot(true);
+         QObject::connect(timeout,&QTimer::timeout,reply,&QNetworkReply::abort);
+-        timeout->start(imageGeneration?300000:120000);
++        timeout->start(timeoutMs>0?timeoutMs:(imageGeneration?300000:120000));
+         auto cancel=new QTimer(reply);
+         QObject::connect(cancel,&QTimer::timeout,reply,[job,reply]{if(job->abort)reply->abort();});cancel->start(25);
+-        auto bytes=std::make_shared<QByteArray>();auto parser=std::make_shared<DiaryEventStream>();
++        auto bytes=std::make_shared<QByteArray>();auto parser=std::make_shared<DiaryEventStream>();parser->anthropic=claude;
+         auto received=std::make_shared<qint64>(0);
+         auto drain=[job,reply,bytes,parser,received,imageGeneration,streaming] {
+             auto chunk=reply->readAll();*received+=chunk.size();
+diff --git a/tablet/src/diary.cpp b/tablet/src/diary.cpp
+index 67f9dd5..770ffac 100644
+--- a/tablet/src/diary.cpp
++++ b/tablet/src/diary.cpp
+@@ -25,6 +25,7 @@
+ #include "plot.h"
+ #include "api.h"
+ #include "images.h"
++#include "svgimage.h"
+ #include "diagrams.h"
+ #include "webanswer.h"
+ #include "markdown.h"
+@@ -37,6 +38,7 @@ static bool diaryCancellationRequested();
+ #include "zigzag.h"
+ #include "feedback.h"
+ #include "penaway.h"
++#include "inkcompare.h"
+ extern "C" char *diary_start(const char *);
+ 
+ namespace {
+@@ -138,10 +140,10 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
+         }}}}}};
+     payload.insert("service_tier",config.value("service_tier").toString("default"));
+     payload.insert("text",QJsonObject{{"format",diaryAnswerFormat()}});
+-    payload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("low")}});
++    payload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
+     tutor.prepare(payload);
+     const QString provider=config.value("provider").toString("openai");
+-    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider capability override: No web search or raster-image generation is available in this edition with Claude. For current facts requiring verification, say briefly that web verification requires OpenAI; do not guess. For picture requests explain that raster generation requires OpenAI and offer a supported diagram. Never return kind=search or kind=image. Other supported diagram kinds remain available.");
++    if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider note: with Claude, kind=image pictures are drawn as black-and-white SVG line art in a second step, so text must be the full standalone picture prompt. Also use kind=image when asked to draw a chart, graph or diagram that kind=plot, mermaid and venn cannot make (for example bar charts, pie charts, labelled sketches); the text then lists the exact data and axes. template.title is a short heading of at most six words; never explain or apologise in it. Web search (kind=search) and all other supported diagram kinds are available.");
+     auto reply=diaryApiRequest(payload,key,diaryGuard,false,delta,provider);
+     auto text=responseText(reply);tutor.apiReply=reply;return text;
+ }
+@@ -176,7 +178,7 @@ void work() {
+         require(canvas==screen.size(), "Screen/input coordinates differ; refusing to draw");
+         const QRect area=diaryCaptureArea();
+         QImage question=questionPixels(screen);
+-        int last=lastInkRow(question);
++        int last=lastInkRow(diaryWithoutSpecks(question));
+         runOnGuiSync([&]{if(!feedbackRect.isEmpty())last=qMax(last,feedbackRect.bottom()-area.y());});
+         require(last>=0, "Write a question on a blank page first");
+         int top=area.y()+last+45;
+@@ -190,7 +192,7 @@ void work() {
+             if(pageChecked)return;
+             state("Checking page...");
+             auto current=capture(temp.path()+"/check.png");auto checked=questionPixels(current);
+-            if(current.size()!=screen.size() || checked!=question) {
++            if(current.size()!=screen.size() || !diarySameInk(checked,question)) {
+                 question.save("/tmp/reply-question-before.png");checked.save("/tmp/reply-question-after.png");
+                 throw std::runtime_error("Page changed while thinking; tap the wand again");
+             }
+@@ -238,14 +240,13 @@ void work() {
+         if(!demo)diaryRequireFreshSearch(resultAnswer);
+         DiaryWebAnswer web;
+         if(resultAnswer.search) {
+-            require(config.value("provider").toString("openai")=="openai","Web search requires OpenAI in this release");
+             state("Searching the web...");
+             auto searchPayload=diarySearchPayload(resultAnswer.text,config.value("model").toString(),config.value("timezone").toString("UTC"));
+             searchPayload.insert("service_tier",config.value("service_tier").toString("default"));
+-            searchPayload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("low")}});
++            searchPayload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
+             if(tutor.enabled)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n"+tutor.profile);
+             web=parseDiarySearch(diaryApiRequest(searchPayload,
+-                config.value("api_key").toString(),diaryGuard));
++                config.value("api_key").toString(),diaryGuard,false,{},config.value("provider").toString("openai")));
+             web.checkedAt=diaryLocalClock(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
+             resultAnswer.text=web.text;
+         }
+@@ -267,9 +268,16 @@ void work() {
+             renderedHtml=renderText(text).html;
+         }
+         if(resultAnswer.image) {
+-            require(config.value("provider").toString("openai")=="openai","Image generation requires OpenAI in this release");
+-            state("Generating grayscale image...");
+-            ink=diaryDecodeImage(diaryApiRequest(diaryImagePayload(text,config),config.value("api_key").toString(),diaryGuard,true),width);
++            const QString provider=config.value("provider").toString("openai");
++            if(provider=="anthropic") {
++                // Claude has no raster image model: it draws the picture as SVG line art.
++                state("Drawing picture...");
++                auto drawing=diaryApiRequest(diarySvgPayload(text,config),config.value("api_key").toString(),diaryGuard,false,{},provider,300000);
++                ink=diaryRenderSvg(diarySvgFromResponse(drawing),width);
++            } else {
++                state("Generating grayscale image...");
++                ink=diaryDecodeImage(diaryApiRequest(diaryImagePayload(text,config),config.value("api_key").toString(),diaryGuard,true),width);
++            }
+         }
+         runOnGuiSync([&] {
+             if(resultAnswer.image || streamed)return;
+@@ -519,7 +527,7 @@ extern "C" char *diary_probe(const char *arg) {
+             try {
+                 QTemporaryDir temp;auto screenshot=capture(temp.path()+"/blank.png");
+                 require(screenshot.size()==diaryCanvasSize(),"Portrait required");
+-                int top=qMax(250,lastInkRow(screenshot.copy(diaryCaptureArea()))+45);
++                int top=qMax(250,lastInkRow(diaryWithoutSpecks(screenshot.copy(diaryCaptureArea())))+45);
+                 QImage ink;runOnGuiSync([&]{int id=QFontDatabase::addApplicationFont(base+"/Caveat.ttf");
+                     ink=renderDiaryMarkdown("Alexander Graham Bell.\n\nThe answer is 42.",QFontDatabase::applicationFontFamilies(id).first(),900).image;});
+                 require(top+ink.height()<1930,"Scroll to empty space or open a blank page for the Fineliner sample");
+diff --git a/tablet/src/inkcompare.h b/tablet/src/inkcompare.h
+new file mode 100644
+index 0000000..370140f
+--- /dev/null
++++ b/tablet/src/inkcompare.h
+@@ -0,0 +1,26 @@
++#pragma once
++#include <QImage>
++#include <cstdlib>
++
++// Do two captures of the same page show the same ink?
++//
++// Colour e-ink (Paper Pro) draws fresh strokes darker and lets them settle to
++// their final colour a few seconds later, so an exact pixel comparison reports
++// a false "page changed". Compare where ink is instead of what colour it is:
++// per 8x8 cell, the share of dark pixels must agree. A new or moved stroke
++// still changes several cells; a few cells of edge noise are tolerated.
++inline bool diarySameInk(const QImage &a,const QImage &b) {
++    if(a.isNull()||a.size()!=b.size())return false;
++    const QImage ga=a.convertToFormat(QImage::Format_Grayscale8),gb=b.convertToFormat(QImage::Format_Grayscale8);
++    constexpr int cell=8,dark=128,tolerated=2;
++    int mismatched=0;
++    for(int top=0;top<ga.height();top+=cell)for(int left=0;left<ga.width();left+=cell) {
++        int inkA=0,inkB=0,total=0;
++        for(int y=top;y<qMin(top+cell,ga.height());++y) {
++            const uchar *ra=ga.constScanLine(y),*rb=gb.constScanLine(y);
++            for(int x=left;x<qMin(left+cell,ga.width());++x){inkA+=ra[x]<dark;inkB+=rb[x]<dark;++total;}
++        }
++        if(std::abs(inkA-inkB)*10>total*3 && ++mismatched>tolerated)return false;
++    }
++    return true;
++}
+diff --git a/tablet/src/layout.h b/tablet/src/layout.h
+index 46c998c..4d0ad11 100644
+--- a/tablet/src/layout.h
++++ b/tablet/src/layout.h
+@@ -66,3 +66,29 @@ inline int lastInkRow(const QImage &source) {
+     }
+     return -1;
+ }
++
++// Dotted template grids are drawn as 1-2 pixel specks of full-strength black,
++// so lastInkRow() would take the grid's last dot for "the last line of ink" and
++// place the answer at the bottom of the page. Handwriting is far thicker. Keep a
++// dark pixel only if it belongs to a 2x2 block of dark pixels (specks become
++// white). Used where the answer position is chosen; lastInkRow() itself still
++// counts single pixels.
++inline QImage diaryWithoutSpecks(const QImage &source) {
++    if(source.isNull()) return source;
++    QImage image=source.convertToFormat(QImage::Format_RGB32);
++    const int w=image.width(),h=image.height();
++    std::vector<unsigned char> dark(size_t(w)*h,0),keep(size_t(w)*h,0);
++    for(int y=0;y<h;++y) {
++        const QRgb *row=reinterpret_cast<const QRgb *>(image.constScanLine(y));
++        for(int x=0;x<w;++x) dark[size_t(y)*w+x]=qGray(row[x])<210;
++    }
++    for(int y=0;y+1<h;++y) for(int x=0;x+1<w;++x) {
++        size_t i=size_t(y)*w+x;
++        if(dark[i]&&dark[i+1]&&dark[i+w]&&dark[i+w+1]) keep[i]=keep[i+1]=keep[i+w]=keep[i+w+1]=1;
++    }
++    for(int y=0;y<h;++y) {
++        QRgb *row=reinterpret_cast<QRgb *>(image.scanLine(y));
++        for(int x=0;x<w;++x) if(dark[size_t(y)*w+x]&&!keep[size_t(y)*w+x]) row[x]=qRgb(255,255,255);
++    }
++    return image;
++}
+diff --git a/tablet/src/stream.h b/tablet/src/stream.h
+index 61cb6b3..2a81047 100644
+--- a/tablet/src/stream.h
++++ b/tablet/src/stream.h
+@@ -5,6 +5,7 @@
+ #include <QMap>
+ #include <functional>
+ #include <stdexcept>
++#include "anthropic.h"
+ 
+ // SSE frames may be split anywhere, including in UTF-8 or JSON escapes.
+ class DiaryEventStream {
+@@ -12,6 +13,8 @@ class DiaryEventStream {
+ public:
+     QJsonObject completed;
+     bool failed=false;
++    // Claude streams Messages events instead of Responses events.
++    bool anthropic=false;TomClaudeStream claude;
+     void feed(const QByteArray &bytes,const std::function<void(const QString&)> &delta) {
+         pending+=bytes;
+         if(pending.size()>1024*1024)throw std::runtime_error("Oversized streaming event");
+@@ -25,6 +28,7 @@ public:
+                 QJsonParseError error;auto doc=QJsonDocument::fromJson(frame,&error);
+                 if(error.error!=QJsonParseError::NoError || !doc.isObject())throw std::runtime_error("Invalid streaming event");
+                 auto event=doc.object();auto type=event.value("type").toString();
++                if(anthropic){claude.event(event,delta);if(claude.failed)failed=true;if(!claude.completed.isEmpty())completed=claude.completed;continue;}
+                 if(type=="response.output_text.delta")delta(event.value("delta").toString());
+                 else if(type=="response.completed")completed=event.value("response").toObject();
+                 else if(type=="response.failed" || type=="response.incomplete" || type=="error")failed=true;
+diff --git a/tablet/src/svgimage.h b/tablet/src/svgimage.h
+new file mode 100644
+index 0000000..d585f58
+--- /dev/null
++++ b/tablet/src/svgimage.h
+@@ -0,0 +1,116 @@
++#pragma once
++// Picture requests with Claude: Claude cannot generate raster images, so it
++// draws the picture as SVG line art, which the tablet sanitizes and renders
++// into the same grayscale image path used for generated images.
++#include "images.h"
++#include <QJsonArray>
++#include <QJsonObject>
++#include <QPainter>
++#include <QRegularExpression>
++#include <QSet>
++#include <QSvgRenderer>
++#include <QXmlStreamReader>
++#include <QXmlStreamWriter>
++#include <stdexcept>
++
++inline QJsonObject diarySvgPayload(const QString &prompt,const QJsonObject &config) {
++    if(prompt.trimmed().isEmpty() || prompt.size()>12000)throw std::runtime_error("Picture prompt is empty or too long");
++    return {{"model",config.value("model")},{"max_output_tokens",24000},
++        {"reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}}},
++        {"instructions",QString(
++          "You draw pictures for a black-and-white e-ink paper notebook. Reply with ONE complete SVG document and nothing else: "
++          "no prose, no Markdown, no code fences. Start with <svg and end with </svg>.\n"
++          "Requirements: xmlns=\"http://www.w3.org/2000/svg\"; viewBox=\"0 0 1000 H\" with H between 600 and 2400 chosen to fit the content; "
++          "no width/height attributes. White background (a full-size white rect first). Black strokes, white or gray fills only: "
++          "use #000, #fff and grays such as #444, #888, #bbb, #ddd. No color. Stroke widths 3 to 8 for outlines. "
++          "Draw clear, recognizable line art with strong outlines and simple shading; avoid tiny details. "
++          "Text must be at least 28 units high, in font-family=\"sans-serif\". "
++          "Keep every text label clear of lines and of other labels (at least 20 units of space); in charts, stagger or shorten labels instead of letting them touch leader lines. "
++          "For comics or manga draw rectangular panels in a clear top-to-bottom reading order with large speech bubbles and the requested dialogue; "
++          "follow the requested story and panel count faithfully.\n"
++          "Allowed elements only: svg, g, defs, title, desc, path, rect, circle, ellipse, line, polyline, polygon, text, tspan, "
++          "linearGradient, radialGradient, stop, clipPath, use. Use presentation attributes, not <style>. "
++          "No <image>, <script>, <foreignObject>, <style>, animation, filters, external links or embedded files.")},
++        {"input",QJsonArray{QJsonObject{{"role","user"},{"content",QString("Draw this picture:\n")+prompt}}}}};
++}
++
++// Take the SVG document out of a model reply (tolerates stray fences/prose).
++inline QString diaryExtractSvg(const QString &reply) {
++    int start=reply.indexOf("<svg"),end=reply.lastIndexOf("</svg>");
++    if(start<0||end<start)throw std::runtime_error("Claude did not return a drawing; please try again");
++    return reply.mid(start,end+6-start);
++}
++
++// Drawings can be longer than normal answers, so read the text without the
++// 64k answer cap and only accept a completed response.
++inline QString diarySvgFromResponse(const QJsonObject &root) {
++    if(root.value("status").toString()!="completed")throw std::runtime_error("Drawing incomplete; please try again");
++    QString text;
++    for(auto value:root.value("output").toArray())
++        for(auto content:value.toObject().value("content").toArray()) {
++            auto item=content.toObject();
++            if(item.value("type").toString()=="output_text")text+=item.value("text").toString();
++            if(text.size()>600000)throw std::runtime_error("Drawing is too large");
++        }
++    return diaryExtractSvg(text);
++}
++
++// Rebuild the SVG from an allowlist of elements and attributes. Anything that
++// could reference outside resources (images, external hrefs, url() to other
++// documents, stylesheets, scripts, DTDs/entities) is dropped or rejected.
++inline QByteArray diarySanitizeSvg(const QString &svg) {
++    if(svg.size()>600000)throw std::runtime_error("Drawing is too large");
++    static const QSet<QString> elements{"svg","g","defs","title","desc","path","rect","circle","ellipse","line","polyline","polygon",
++        "text","tspan","linearGradient","radialGradient","stop","clipPath","use"};
++    static const QSet<QString> attributes{"id","viewBox","preserveAspectRatio","x","y","x1","y1","x2","y2","cx","cy","r","rx","ry",
++        "width","height","d","points","transform","fill","fill-opacity","fill-rule","stroke","stroke-width","stroke-opacity",
++        "stroke-linecap","stroke-linejoin","stroke-dasharray","stroke-dashoffset","stroke-miterlimit","opacity","font-family",
++        "font-size","font-weight","font-style","text-anchor","dominant-baseline","dx","dy","rotate","letter-spacing",
++        "offset","stop-color","stop-opacity","gradientUnits","gradientTransform","fx","fy","spreadMethod","clip-path","clipPathUnits",
++        "visibility","display","style","href","version"};
++    static const QRegularExpression externalUrl(R"(url\(\s*(?!['"]?#))",QRegularExpression::CaseInsensitiveOption);
++    QXmlStreamReader in(svg);QByteArray out;QXmlStreamWriter w(&out);
++    int skip=0,count=0;bool root=false;
++    while(!in.atEnd()) {
++        auto token=in.readNext();
++        if(token==QXmlStreamReader::DTD||token==QXmlStreamReader::EntityReference)throw std::runtime_error("Drawing contains unsupported markup");
++        if(token==QXmlStreamReader::StartElement) {
++            if(++count>20000)throw std::runtime_error("Drawing is too complex");
++            const QString name=in.name().toString();
++            if(skip||!elements.contains(name)||(in.namespaceUri()!=QLatin1String("http://www.w3.org/2000/svg")&&!in.namespaceUri().isEmpty())){++skip;continue;}
++            if(!root&&name!="svg")throw std::runtime_error("Invalid drawing");
++            w.writeStartElement(name);
++            if(!root){w.writeDefaultNamespace("http://www.w3.org/2000/svg");root=true;}
++            for(const auto &a:in.attributes()) {
++                QString key=a.name().toString(),value=a.value().toString();
++                if(!attributes.contains(key))continue; // drops on* handlers, xlink:* other than href, etc.
++                if(!a.namespaceUri().isEmpty()&&!(key=="href"&&a.namespaceUri()==QLatin1String("http://www.w3.org/1999/xlink")))continue;
++                if(key=="href"&&!value.startsWith('#'))continue;
++                if(externalUrl.match(value).hasMatch()||value.contains("@import",Qt::CaseInsensitive)||value.contains("expression(",Qt::CaseInsensitive))continue;
++                if(key=="href")w.writeAttribute("http://www.w3.org/1999/xlink","href",value);
++                else w.writeAttribute(key,value);
++            }
++        } else if(token==QXmlStreamReader::EndElement) {
++            if(skip){--skip;continue;}
++            w.writeEndElement();
++        } else if(token==QXmlStreamReader::Characters&&!skip&&root) {
++            w.writeCharacters(in.text().toString());
++        }
++    }
++    if(in.hasError()||!root)throw std::runtime_error("Claude returned an invalid drawing; please try again");
++    return out;
++}
++
++inline QImage diaryRenderSvg(const QString &svg,int width) {
++    if(width<300||width>1600)throw std::runtime_error("Invalid drawing width");
++    QSvgRenderer renderer(diarySanitizeSvg(svg));
++    if(!renderer.isValid())throw std::runtime_error("Claude returned an unreadable drawing; please try again");
++    QRectF box=renderer.viewBoxF();
++    if(box.isEmpty())box=QRectF(QPointF(0,0),renderer.defaultSize());
++    if(box.width()<=0||box.height()<=0)throw std::runtime_error("Drawing has no size");
++    int height=qRound(width*box.height()/box.width());
++    if(height<50||height>8000)throw std::runtime_error("Drawing proportions are unsupported");
++    QImage image(width,height,QImage::Format_RGB32);image.fill(Qt::white);
++    {QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);renderer.render(&p,QRectF(0,0,width,height));}
++    return diaryGrayscaleImage(image,width);
++}
+diff --git a/tablet/src/templates.h b/tablet/src/templates.h
+index e8f92ee..6dab141 100644
+--- a/tablet/src/templates.h
++++ b/tablet/src/templates.h
+@@ -24,7 +24,9 @@ inline QString diaryTemplateMarkdown(const QString &kind,const QJsonObject &t) {
+     int count=int(n);
+     if(n!=count)throw std::runtime_error("Template needs between 1 and 50 rows");
+     QString out;QString title=t.value("title").toString();
+-    if(!title.isEmpty())out="# "+diaryTemplateLiteral(title)+"\n\n";
++    // Short titles are headings. A long one (a model that explains itself in the
++    // title) would wrap over several 80 px lines, so write it at body size, bold.
++    if(!title.isEmpty())out=(title.size()>40?"**"+diaryTemplateLiteral(title)+"**":"# "+diaryTemplateLiteral(title))+"\n\n";
+     if(kind=="checklist") {
+         auto labels=t.value("labels").toArray();
+         if(!labels.isEmpty()&&labels.size()!=count)throw std::runtime_error("Checklist label count does not match requested rows; please retry");
+diff --git a/tablet/tests/anthropic.cpp b/tablet/tests/anthropic.cpp
+index 0c5f407..9187632 100644
+--- a/tablet/tests/anthropic.cpp
++++ b/tablet/tests/anthropic.cpp
+@@ -1,11 +1,84 @@
+ #include "../src/anthropic.h"
++#include "../src/stream.h"
+ #include "../src/response.h"
++#include "../src/webanswer.h"
+ #include <cassert>
+ #include <iostream>
++static QByteArray sse(const QJsonObject &o){return "event: "+o.value("type").toString().toUtf8()+"\ndata: "+QJsonDocument(o).toJson(QJsonDocument::Compact)+"\n\n";}
+ int main(){
++ // Basic translation (unchanged behaviour).
+  QJsonObject p{{"model","claude-test"},{"store",false},{"instructions","Tutor"},{"max_output_tokens",100},{"input",QJsonArray{QJsonObject{{"role","user"},{"content",QJsonArray{QJsonObject{{"type","input_text"},{"text","read"}},QJsonObject{{"type","input_image"},{"image_url","data:image/png;base64,YWJj"}}}}}}},{"text",QJsonObject{{"format",QJsonObject{{"schema",QJsonObject{{"type","object"}}}}}}}};
+  auto c=tomClaudePayload(p);assert(!c.contains("store")&&!c.contains("reasoning"));assert(c["system"]=="Tutor");assert(c["messages"].toArray()[0].toObject()["content"].toArray()[1].toObject()["source"].toObject()["data"]=="YWJj");assert(c.contains("output_config"));
++ assert(c["output_config"].toObject()["effort"]=="medium");
+  auto r=tomClaudeResponse(QJsonObject{{"stop_reason","end_turn"},{"content",QJsonArray{QJsonObject{{"type","text"},{"text","answer"}}}}});assert(responseText(r)=="answer");
+  bool rejected=false;try{tomClaudeResponse(QJsonObject{{"stop_reason","max_tokens"}});}catch(...){rejected=true;}assert(rejected);
+- std::cout<<"Claude payload and completion normalization passed\n";
++
++ // Reasoning effort -> output_config.effort, with token headroom; legacy models skip it.
++ p.insert("model","claude-haiku-5-5");p.insert("reasoning",QJsonObject{{"effort","high"}});
++ c=tomClaudePayload(p);assert(c["output_config"].toObject()["effort"]=="high");assert(c["max_tokens"].toInt()>=32000);
++ assert(c["output_config"].toObject().contains("format"));
++ p.insert("model","claude-haiku-4-5");c=tomClaudePayload(p);assert(!c["output_config"].toObject().contains("effort"));
++
++ // Notebook-agent history is bounded: newest messages kept, current request (with image) last, first message is a user turn.
++ {QJsonArray history;
++  for(int i=0;i<70;++i)history.append(QJsonObject{{"role",i%2?"assistant":"user"},{"content",QString("turn %1").arg(i)}});
++  history.append(QJsonObject{{"role","user"},{"content",QJsonArray{QJsonObject{{"type","input_text"},{"text","now"}},QJsonObject{{"type","input_image"},{"image_url","data:image/png;base64,YWJj"}}}}});
++  QJsonObject q=p;q.insert("input",history);
++  auto m=tomClaudePayload(q)["messages"].toArray();
++  assert(m.size()<=40&&m.size()>=2);
++  assert(m.first().toObject()["role"]=="user");
++  auto lastContent=m.last().toObject()["content"].toArray();assert(lastContent.size()==2&&lastContent[1].toObject()["type"]=="image");
++  // Short histories are untouched.
++  QJsonObject small=p;small.insert("input",QJsonArray{history[0],history[1],history.last()});
++  assert(tomClaudePayload(small)["messages"].toArray().size()==3);}
++
++ // Anthropic rejects numeric range keywords in structured-output schemas (HTTP 400); they must be stripped, nested too.
++ {QJsonObject num{{"type","integer"},{"minimum",1},{"maximum",10}};
++  QJsonObject nested{{"type","object"},{"properties",QJsonObject{{"n",num},{"rows",QJsonObject{{"type","array"},{"items",QJsonObject{{"type","number"},{"exclusiveMinimum",0},{"multipleOf",2}}}}}}}};
++  QJsonObject q=p;q.insert("text",QJsonObject{{"format",QJsonObject{{"schema",nested}}}});
++  auto out=tomClaudePayload(q)["output_config"].toObject()["format"].toObject()["schema"].toObject();
++  auto n=out["properties"].toObject()["n"].toObject();assert(n["type"]=="integer"&&!n.contains("minimum")&&!n.contains("maximum"));
++  auto item=out["properties"].toObject()["rows"].toObject()["items"].toObject();assert(item["type"]=="number"&&!item.contains("exclusiveMinimum")&&!item.contains("multipleOf"));}
++
++ // Web search payload -> server tool, no forced tool_choice.
++ auto search=diarySearchPayload("Who won yesterday?","claude-opus-5-5","UTC");
++ auto cs=tomClaudePayload(search);
++ auto tool=cs["tools"].toArray()[0].toObject();
++ assert(tool["type"]=="web_search_20260209"&&tool["name"]=="web_search");
++ assert(!cs.contains("tool_choice"));assert(cs["system"].toString().contains("must call the web_search tool"));
++ assert(cs["messages"].toArray()[0].toObject()["content"].toArray()[0].toObject()["text"]=="Who won yesterday?");
++ search.insert("model","claude-haiku-5-5");assert(tomClaudePayload(search)["tools"].toArray()[0].toObject()["type"]=="web_search_20250305");
++
++ // Search response -> Responses shape that parseDiarySearch understands.
++ QJsonObject claudeSearch{{"stop_reason","end_turn"},{"content",QJsonArray{
++   QJsonObject{{"type","text"},{"text","Let me search."}},
++   QJsonObject{{"type","server_tool_use"},{"id","s1"},{"name","web_search"},{"input",QJsonObject{{"query","x"}}}},
++   QJsonObject{{"type","web_search_tool_result"},{"tool_use_id","s1"},{"content",QJsonArray{QJsonObject{{"type","web_search_result"},{"url","https://example.com/a"},{"title","A"}}}}},
++   QJsonObject{{"type","text"},{"text","Team Ünited won"},{"citations",QJsonArray{QJsonObject{{"type","web_search_result_location"},{"url","https://example.com/a"},{"title","A"},{"cited_text","..."}}}}},
++   QJsonObject{{"type","text"},{"text"," 2-1."}}}}};
++ auto web=parseDiarySearch(tomClaudeResponse(claudeSearch));
++ assert(web.text=="Team Ünited won [1] 2-1.");assert(web.sources.size()==1&&web.sources[0].url=="https://example.com/a");
++ bool noSearch=false;try{parseDiarySearch(tomClaudeResponse(QJsonObject{{"stop_reason","end_turn"},{"content",QJsonArray{QJsonObject{{"type","text"},{"text","guess"}}}}}));}catch(...){noSearch=true;}assert(noSearch);
++
++ // Streaming: events split at arbitrary byte boundaries, deltas forwarded live.
++ QByteArray stream=sse(QJsonObject{{"type","message_start"},{"message",QJsonObject{{"id","m"},{"type","message"},{"role","assistant"},{"content",QJsonArray{}},{"usage",QJsonObject{{"input_tokens",5}}}}}})
++  +sse(QJsonObject{{"type","content_block_start"},{"index",0},{"content_block",QJsonObject{{"type","thinking"},{"thinking",""}}}})
++  +sse(QJsonObject{{"type","content_block_delta"},{"index",0},{"delta",QJsonObject{{"type","signature_delta"},{"signature","x"}}}})
++  +sse(QJsonObject{{"type","content_block_stop"},{"index",0}})
++  +"event: ping\ndata: {\"type\":\"ping\"}\n\n"
++  +sse(QJsonObject{{"type","content_block_start"},{"index",1},{"content_block",QJsonObject{{"type","text"},{"text",""}}}})
++  +sse(QJsonObject{{"type","content_block_delta"},{"index",1},{"delta",QJsonObject{{"type","text_delta"},{"text","{\"kind\":\"text\",\"text\":\"Hel"}}}})
++  +sse(QJsonObject{{"type","content_block_delta"},{"index",1},{"delta",QJsonObject{{"type","text_delta"},{"text","lo é\"}"}}}})
++  +sse(QJsonObject{{"type","content_block_stop"},{"index",1}})
++  +sse(QJsonObject{{"type","message_delta"},{"delta",QJsonObject{{"stop_reason","end_turn"}}},{"usage",QJsonObject{{"output_tokens",9}}}})
++  +sse(QJsonObject{{"type","message_stop"}});
++ DiaryEventStream parser;parser.anthropic=true;QString live;
++ for(int i=0;i<stream.size();i+=7)parser.feed(stream.mid(i,7),[&](const QString &d){live+=d;});
++ assert(live=="{\"kind\":\"text\",\"text\":\"Hello é\"}");assert(!parser.failed);
++ auto streamed=tomClaudeResponse(parser.completed);assert(responseText(streamed)==live);
++ assert(streamed["usage"].toObject()["output_tokens"].toInt()==9&&streamed["usage"].toObject()["input_tokens"].toInt()==5);
++
++ DiaryEventStream bad;bad.anthropic=true;bad.feed(sse(QJsonObject{{"type","error"},{"error",QJsonObject{{"type","overloaded_error"}}}}),[](const QString&){});
++ assert(bad.failed&&bad.completed.isEmpty());
++ std::cout<<"Claude payload, effort, web search, streaming and completion normalization passed\n";
+ }
+diff --git a/tablet/tests/inkcompare.cpp b/tablet/tests/inkcompare.cpp
+new file mode 100644
+index 0000000..a9cfa00
+--- /dev/null
++++ b/tablet/tests/inkcompare.cpp
+@@ -0,0 +1,25 @@
++#include "../src/inkcompare.h"
++#include <QPainter>
++#include <cassert>
++#include <iostream>
++static QImage page(const QColor &ink,int extraStroke=0) {
++    QImage image(400,300,QImage::Format_RGB32);image.fill(Qt::white);
++    QPainter p(&image);p.setPen(QPen(ink,4));
++    p.drawLine(20,60,300,60);p.drawLine(20,120,200,150);p.drawLine(40,200,120,260);
++    if(extraStroke)p.drawLine(200,220,200+extraStroke,220);
++    return image;
++}
++int main(){
++    // Identical pages match.
++    assert(diarySameInk(page(Qt::blue),page(Qt::blue)));
++    // Fresh ink settling from dark navy to final blue is not a page change.
++    assert(diarySameInk(page(QColor(0,0,110)),page(QColor(0,0,255))));
++    assert(diarySameInk(page(QColor(0,0,60)),page(QColor(30,30,200))));
++    // A new stroke, however short, is a change; so is a different page size.
++    assert(!diarySameInk(page(Qt::blue),page(Qt::blue,60)));
++    assert(!diarySameInk(page(Qt::blue),QImage(401,300,QImage::Format_RGB32)));
++    // Ink that disappears is a change.
++    QImage blank(400,300,QImage::Format_RGB32);blank.fill(Qt::white);
++    assert(!diarySameInk(page(Qt::blue),blank));
++    std::cout<<"inkcompare ok\n";
++}
+diff --git a/tablet/tests/network.cpp b/tablet/tests/network.cpp
+index af2212d..807418c 100644
+--- a/tablet/tests/network.cpp
++++ b/tablet/tests/network.cpp
+@@ -1,5 +1,6 @@
+ #define DIARY_API_TEST_URL qEnvironmentVariable("DIARY_TEST_URL")
+ #include "../src/api.h"
++#include "../src/response.h"
+ #include <QCoreApplication>
+ #include <QTcpServer>
+ #include <QTcpSocket>
+@@ -20,6 +21,13 @@ int main(int argc,char **argv) {
+             auto body=QJsonDocument::fromJson(buffer->mid(end+4,length)).object();buffer->remove(0,end+4+length);++requests;
+             QByteArray data="{\"status\":\"completed\"}";
+             if(body.value("stream").toBool())data="data: {\"type\":\"response.output_text.delta\",\"delta\":\"first\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\" second\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n";
++            if(body.contains("messages") && body.value("stream").toBool())
++                data="event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"role\":\"assistant\",\"usage\":{}}}\n\n"
++                     "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
++                     "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"claude\"}}\n\n"
++                     "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" streams\"}}\n\n"
++                     "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"
++                     "data: {\"type\":\"message_stop\"}\n\n";
+             if(body.value("hang").toBool())return;
+             socket->write("HTTP/1.1 200 OK\r\nContent-Type: "+QByteArray(body.value("stream").toBool()?"text/event-stream":"application/json")+"\r\nContent-Length: "+QByteArray::number(data.size())+"\r\nConnection: keep-alive\r\n\r\n"+data);
+         });
+@@ -30,6 +38,9 @@ int main(int argc,char **argv) {
+         QString streamed;
+         assert(diaryApiRequest({},"test-only",valid,false,[&](const QString &d){QThread::msleep(30);streamed+=d;}).value("status")=="completed");
+         assert(streamed=="first second");
++        QString claude;
++        auto claudeReply=diaryApiRequest(QJsonObject{{"model","claude-test"},{"input","hi"}},"test-only",valid,false,[&](const QString &d){claude+=d;},"anthropic");
++        assert(claude=="claude streams");assert(responseText(claudeReply)=="claude streams");
+         bool failed=false;try {diaryApiRequest({},"test-only",valid,false,[](const QString&){throw std::runtime_error("drawing cancelled");});}catch(const std::exception&){failed=true;}assert(failed);
+         QElapsedTimer time;time.start();failed=false;
+         try{diaryApiRequest(QJsonObject{{"hang",true}},"test-only",[&]{return time.elapsed()<100;});}catch(const std::exception&){failed=true;}
+@@ -37,6 +48,6 @@ int main(int argc,char **argv) {
+         QMetaObject::invokeMethod(&app,&QCoreApplication::quit,Qt::QueuedConnection);
+     });
+     QTimer::singleShot(10000,&app,[]{std::abort();});app.exec();worker.join();
+-    assert(requests==4);assert(connections==1);
+-    std::cout<<"PASS: persistent HTTP connection, streaming during slow consumption, callback failure, cancelled stalled request\n";
++    assert(requests==5);assert(connections==1);
++    std::cout<<"PASS: persistent HTTP connection, streaming during slow consumption, Claude SSE streaming, callback failure, cancelled stalled request\n";
+ }
+diff --git a/tablet/tests/specks.cpp b/tablet/tests/specks.cpp
+new file mode 100644
+index 0000000..f2f09ee
+--- /dev/null
++++ b/tablet/tests/specks.cpp
+@@ -0,0 +1,26 @@
++#include "../src/layout.h"
++#include <QPainter>
++#include <cassert>
++#include <iostream>
++int main(){
++    // A dotted template grid (1x1 black specks every 8 px along rules every 100 px)
++    // runs to the bottom of the page; the real writing ends at row 700.
++    QImage page(1353,2021,QImage::Format_RGB32);page.fill(Qt::white);
++    for(int y=0;y<page.height();++y)for(int x=0;x<page.width();++x)
++        if((x%100==0&&y%8==0)||(y%100==0&&x%8==0))page.setPixelColor(x,y,Qt::black);
++    {QPainter p(&page);p.setPen(QPen(Qt::black,4,Qt::SolidLine,Qt::RoundCap));
++     p.drawLine(200,300,900,300);p.drawLine(250,690,330,700);}
++    // The raw search sees the grid: this is the failure the filter exists for.
++    assert(lastInkRow(page)>=2000);
++    // Without specks only the handwriting remains, down to its last row.
++    int last=lastInkRow(diaryWithoutSpecks(page));
++    assert(last>=698&&last<=703);
++    // Thin-but-real strokes (3 px) survive; a blank page stays blank.
++    QImage thin(400,300,QImage::Format_RGB32);thin.fill(Qt::white);
++    {QPainter p(&thin);p.setPen(QPen(Qt::black,3));p.drawLine(20,100,300,100);}
++    assert(lastInkRow(diaryWithoutSpecks(thin))>=100&&lastInkRow(diaryWithoutSpecks(thin))<=102);
++    QImage blank(400,300,QImage::Format_RGB32);blank.fill(Qt::white);
++    assert(lastInkRow(diaryWithoutSpecks(blank))==-1);
++    assert(diaryWithoutSpecks(QImage()).isNull());
++    std::cout<<"specks ok\n";
++}
+diff --git a/tablet/tests/svgimage.cpp b/tablet/tests/svgimage.cpp
+new file mode 100644
+index 0000000..f359ad0
+--- /dev/null
++++ b/tablet/tests/svgimage.cpp
+@@ -0,0 +1,53 @@
++#include "../src/svgimage.h"
++#include "../src/anthropic.h"
++#include <QGuiApplication>
++#include <cassert>
++#include <iostream>
++int main(int argc,char **argv){
++ QGuiApplication app(argc,argv);
++ // Request: Claude gets a drawing prompt with the configured model and effort, no raster call.
++ auto p=diarySvgPayload("A cat reading a book",QJsonObject{{"model","claude-haiku-5-5"},{"reasoning_effort","medium"}});
++ auto c=tomClaudePayload(p);
++ assert(c["model"]=="claude-haiku-5-5");assert(c["system"].toString().contains("ONE complete SVG"));
++ assert(c["output_config"].toObject()["effort"]=="medium");assert(c["max_tokens"].toInt()>=24000);
++ assert(c["messages"].toArray()[0].toObject()["content"].toArray()[0].toObject()["text"].toString().endsWith("A cat reading a book"));
++
++ // Extraction tolerates code fences and prose around the SVG.
++ QString drawing=R"SVG(Here you go:
++```svg
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1400">
++ <rect x="0" y="0" width="1000" height="1400" fill="#fff"/>
++ <rect x="40" y="40" width="920" height="620" fill="none" stroke="#000" stroke-width="6"/>
++ <circle cx="500" cy="350" r="200" fill="#ddd" stroke="#000" stroke-width="8"/>
++ <text x="500" y="1000" font-size="60" font-family="sans-serif" text-anchor="middle">Meow!</text>
++</svg>
++```)SVG";
++ auto root=tomClaudeResponse(QJsonObject{{"stop_reason","end_turn"},{"content",QJsonArray{QJsonObject{{"type","text"},{"text",drawing}}}}});
++ QString svg=diarySvgFromResponse(root);assert(svg.startsWith("<svg")&&svg.endsWith("</svg>"));
++
++ // Render: width fixed, height from the viewBox, grayscale, dark ink present.
++ QImage img=diaryRenderSvg(svg,1200);
++ assert(img.width()==1200&&img.height()==1680&&img.format()==QImage::Format_Grayscale8);
++ assert(qGray(img.pixel(600,420))<250);   // shaded circle
++ assert(qGray(img.pixel(60,1350))>250);   // white background
++ int dark=0;for(int y=0;y<img.height();y+=4)for(int x=0;x<img.width();x+=4)if(qGray(img.pixel(x,y))<80)++dark;assert(dark>200);
++
++ // Sanitizer: scripts, images, foreignObject, styles, event handlers, external refs are removed.
++ QString hostile=R"SVG(<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" onload="evil()">
++ <script>evil()</script><style>@import url(http://x/y.css);</style>
++ <image href="file:///home/root/.config/reply/config.json" width="100" height="100"/>
++ <foreignObject><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject>
++ <defs><linearGradient id="g"><stop offset="0" stop-color="#000"/></linearGradient></defs>
++ <rect width="10" height="10" fill="url(#g)"/><rect width="10" height="10" fill="url(http://x/y#a)"/>
++ <use xlink:href="#g"/><use href="http://x/a.svg#b"/>
++ <g><image xlink:href="data:image/png;base64,AA"/><circle r="5"/></g></svg>)SVG";
++ QString clean=QString::fromUtf8(diarySanitizeSvg(hostile));
++ for(auto bad:{"script","evil","style","image","foreignObject","onload","http://x","file:","data:","@import"})assert(!clean.contains(bad));
++ assert(clean.contains("url(#g)")&&clean.contains("href=\"#g\"")&&clean.contains("<circle"));
++
++ bool rejected=false;try{diarySanitizeSvg("<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&x;</svg>");}catch(...){rejected=true;}assert(rejected);
++ rejected=false;try{diarySvgFromResponse(tomClaudeResponse(QJsonObject{{"stop_reason","end_turn"},{"content",QJsonArray{QJsonObject{{"type","text"},{"text","I can't draw that."}}}}}));}catch(...){rejected=true;}assert(rejected);
++ rejected=false;try{diaryRenderSvg("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1000 1\"/>",1200);}catch(...){rejected=true;}assert(rejected);
++ img.save(argc>1?argv[1]:"/dev/null","PNG");
++ std::cout<<"PASS: Claude SVG picture request, extraction, sanitizing (scripts/images/external refs/DTD), grayscale rendering\n";
++}
+diff --git a/tablet/tests/templates.cpp b/tablet/tests/templates.cpp
+index ac6c20b..14c0c73 100644
+--- a/tablet/tests/templates.cpp
++++ b/tablet/tests/templates.cpp
+@@ -21,6 +21,10 @@ int main(int argc,char **argv){QGuiApplication app(argc,argv);
+  assert(tall.image.height()>=rendered.image.height()+5*115);assert(tall.html.count("<tr")==rendered.html.count("<tr"));
+ 
+  t["cell_lines"]=11;failed=false;try{diaryTemplateCellLines(t);}catch(...){failed=true;}assert(failed);
++ // A short title is a heading; a long explanatory title is bold body text, not a huge multi-line heading.
++ t["count"]=1;t["columns"]=QJsonArray{"A"};t["title"]="Wavelengths";assert(diaryTemplateMarkdown("table",t).startsWith("# Wavelengths"));
++ t["title"]="Visible colours and approximate wavelengths (a bar chart is not supported, so here is a table)";
++ {auto long_=diaryTemplateMarkdown("table",t);assert(long_.startsWith("**Visible")&&!long_.startsWith("#"));}
+  auto schema=diaryAnswerFormat()["schema"].toObject();assert(schema["required"].toArray().contains("template"));
+  std::cout<<"PASS: exact checklist/table counts, literal labels, blank rows, malformed templates rejected\n";
+ }
