@@ -1,10 +1,10 @@
 maintainer="Local Build <local@example.com>"
 pkgname=reply
 pkgver=0.1.0_beta1
-pkgrel=8
+pkgrel=10
 upstream_author="vudh-dev"
 category="apps"
-pkgdesc="Handwrite a question, finish with a zigzag, and OpenAI or Claude answers in editable ink"
+pkgdesc="Handwrite a question, tap the toolbar wand, and OpenAI or Claude answers in editable ink"
 url="https://github.com/vudh-dev/rePly"
 arch="aarch64"
 license="GPL-3.0-only"
@@ -82,7 +82,7 @@ postinstall() {
    2. /home/root/xovi/rebuild_hashtable
    3. /home/root/xovi/start
   Test in a disposable notebook: write "What is 7+8?",
-  then a zigzag, and lift the pen.
+  then tap the wand in the toolbar.
   If the rePly desktop app runtime is active, click
   Return to previous setup in that app first.
 ======================================================
@@ -115,7 +115,7 @@ rePly-4851e8d6c9e400957f3afa94070a2d000783971e.tar.gz
 xovi-2b99649f5e4fd6288be7792a8570bd16418adb70.tar.gz
 af34cfbd8ee1bf1111b19cefbd76a3b10ee023fd96e72e285e00cf2e05e2890e02cd6cdd7f236057c7d65abea8c75640dae579483bc20e2cd3331deaaf0b2aa0
 remarkable-production-image-5.8.203-ferrari-public-x86_64-toolchain.sh
-789ff16ca594ec14519cb6eb7a7b181986c56a3c7358f507dd1c86cb0ca740796faf1f7cbd645b238839a152c885eecb819ac5264017484a1489daf9f5e34c3c
+5c55ab5c32f538a769b00899cf594325c5c42f10eded56f503b97f0bd61cba5b89892b35e5e6b1d16524db9a5a0bcb1323bee3e23edc44d18364cf28d89fb729
 claude-tools.patch
 1bbc4815e1c8c44246a66d91ab8bab1d2b530c220f01e37ff6cc848c9d783c332355d7bf5612d0b0a1e20ccf7ce492ec28b7f050175edaf2726acba474d4c6f0
 reply-config'

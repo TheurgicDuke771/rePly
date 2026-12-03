@@ -29,6 +29,8 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r6 | Long table titles render as body text. Prompt guidance so chart requests become pictures. Chart label spacing. Replayed notebook history capped at 40 messages. |
 | r7 | Pen speed is configurable in `config.json`: `ink_step_px` (1-8, default 2), `ink_step_us` (0-5000, default 1000), `ink_stroke_us` (0-20000, default 8000). On a Paper Pro, 6 / 300 / 1500 wrote cleanly and about 35-55% faster than the defaults; the gain levels off because xochitl's own handling dominates. |
 | r8 | Prompt: re-derive facts instead of copying earlier answers, no notes about earlier versions inside answers, table ranges must not overlap. |
+| r9 | **Auto-send removed:** no pen monitor, zigzag detector or auto-send toolbar button; answers start only from the wand. Failed requests are logged (`[reply] Request failed: ...`). The patch now also covers `reply.qmd`, `reply.xovi` and `reply.map`. |
+| r10 | Web-search answers give only what was asked (no side notes about items outside the question's criteria). |
 
 ## Building
 
@@ -123,7 +125,7 @@ Defaults are provider Claude, `claude-haiku-5-5` and effort `medium`. `reply-con
 
 ## Using it
 
-Write a question, draw **one** zigzag below it, then lift the pen well away from the screen (more than a few cm) and leave the screen alone until the answer starts. Touching the screen cancels the request. The wand button sends manually.
+Write a question, then tap the **wand** button in the toolbar. rePly reads the latest unanswered question on the page and writes the answer below it. Tap the wand again while it is working to cancel. There is no zigzag or auto-send (removed in r9). A failed request shows a `!` on the wand.
 
 ## Notebook context (optional)
 
@@ -139,8 +141,8 @@ Notebooks without a mapping behave exactly as before. These files hold personal 
 
 ## Logs and diagnostics
 
-- `journalctl -u xochitl -f | grep '\[reply\]'`: zigzag detected, auto-send, capture, answer ready, streaming ink, finished.
-- An error appears only as a status icon on the wand, not in the log. If a request fails, reproduce it against the API from your computer with the same payload to see the HTTP error text.
+- `journalctl -u xochitl -f | grep '\[reply\]'`: capture, answer ready, page check, writing, finished. Failed requests log `[reply] Request failed: <reason>` (r9 and later).
+- A failure shows as a `!` on the wand and, from r9, its reason is in the log. Before r9 nothing was logged; reproduce against the API from your computer to see the HTTP error text.
 - `/tmp/reply-question-before.png` and `-after.png` on the tablet are saved when the page changed during an answer.
 
 ## Known limits
