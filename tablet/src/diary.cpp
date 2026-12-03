@@ -1,3 +1,4 @@
+#include <algorithm>
 // Ink Diary prototype. GPL-3.0-only. See THIRD_PARTY.md.
 #include <atomic>
 #include <mutex>

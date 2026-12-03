@@ -15,6 +15,13 @@ QJsonObject drawLetterPaths(const std::vector<QPolygonF> &paths, const QPointF &
     auto device=openInputDevice({},&error);
     if(!device)return failure("pen-device-unavailable",error);
     struct Lift { InputDevice &device; ~Lift(){penUp(device,nullptr);} } lift{*device};
+    // Pen speed is tunable in config.json (ink_step_px, ink_step_us, ink_stroke_us); defaults are the conservative original values.
+    double stepPx=2.0;unsigned stepUs=1000,strokeUs=8000;
+    {QFile f(base+"/config.json");
+     if(f.open(QIODevice::ReadOnly)){auto c=QJsonDocument::fromJson(f.readAll()).object();
+         stepPx=std::clamp(c.value("ink_step_px").toDouble(2.0),1.0,8.0);
+         stepUs=unsigned(std::clamp(c.value("ink_step_us").toInt(1000),0,5000));
+         strokeUs=unsigned(std::clamp(c.value("ink_stroke_us").toInt(8000),0,20000));}}
     QElapsedTimer drawTimer;drawTimer.start();
     for(const auto &path:paths) {
         if(!diaryGuard())return failure("cancelled","Cancelled or page changed; partial ink may remain");
@@ -29,17 +36,17 @@ QJsonObject drawLetterPaths(const std::vector<QPolygonF> &paths, const QPointF &
             // the penpoint timeout. Inspect page/viewport only between strokes;
             // cancellation remains atomic and responsive during each segment.
             if(diaryCancellationRequested())return failure("cancelled","Cancelled; partial ink may remain");
-            // At most two screen pixels between reports, even for a long segment.
-            int steps=std::max(1,int(std::ceil(QLineF(previous,path[i]).length()/2.0)));
+            // At most stepPx screen pixels between reports, even for a long segment.
+            int steps=std::max(1,int(std::ceil(QLineF(previous,path[i]).length()/stepPx)));
             for(int step=1;step<=steps;++step) {
                 if(diaryCancellationRequested())return failure("cancelled","Cancelled; partial ink may remain");
                 QPointF p=previous+(path[i]-previous)*(double(step)/steps)+offset;
                 if(!movePen(*device,screenToInput(*device,p,canvas),&error))return failure("pen-write-failed",error);
-                QThread::usleep(1000);
+                if(stepUs)QThread::usleep(stepUs);
             }
             previous=path[i];
         }
-        QThread::usleep(8000);
+        if(strokeUs)QThread::usleep(strokeUs);
         if(!penUp(*device,&error))return failure("pen-write-failed",error);
     }
     return QJsonObject{{"ok",true},{"strokes",int(paths.size())},{"points",int(total)},{"elapsedMs",int(drawTimer.elapsed())}};
