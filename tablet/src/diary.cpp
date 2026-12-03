@@ -133,7 +133,7 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
     const QString clockContext=diaryCurrentContext(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
     QJsonObject payload{{"model",model},{"reasoning",QJsonObject{{"effort","low"}}},{"store",false},{"max_output_tokens",8192},{"instructions",prompt},
         {"input",QJsonArray{QJsonObject{{"role","user"},{"content",QJsonArray{
-            QJsonObject{{"type","input_text"},{"text",clockContext+(tutor.enabled ? "Read the latest handwritten contribution and continue this notebook conversation. It may be an answer, drawing, statement or question." : "Read the latest unanswered question on this notebook page.")}},
+            QJsonObject{{"type","input_text"},{"text",clockContext+(tutor.persona ? "Read the latest handwritten contribution and continue this notebook conversation. It may be an answer, drawing, statement or question." : "Read the latest unanswered question on this notebook page.")}},
             QJsonObject{{"type","input_image"},{"detail","high"},
                 {"image_url","data:image/png;base64," + QString::fromLatin1(png.toBase64())}}
         }}}}}};
@@ -243,7 +243,7 @@ void work() {
             auto searchPayload=diarySearchPayload(resultAnswer.text,config.value("model").toString(),config.value("timezone").toString("UTC"));
             searchPayload.insert("service_tier",config.value("service_tier").toString("default"));
             searchPayload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
-            if(tutor.enabled)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n"+tutor.profile);
+            if(tutor.persona)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n"+tutor.profile);
             web=parseDiarySearch(diaryApiRequest(searchPayload,
                 config.value("api_key").toString(),diaryGuard,false,{},config.value("provider").toString("openai")));
             web.checkedAt=diaryLocalClock(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
