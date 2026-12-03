@@ -405,6 +405,18 @@ static int rememberIndex(const QPointer<QObject> &view) {
 static QString rememberPageId(const QPointer<QObject> &view) {
     QString id;runOnGuiSync([&]{if(view)id=view->property("currentPageId").toString();});return id;
 }
+// Step the view to an absolute page index (0-based), one page at a time.
+static bool rememberMoveTo(const QPointer<QObject> &view,int target) {
+    int current=rememberIndex(view);
+    for(int guard=0;guard<400&&current>=0&&current!=target;++guard) {
+        if(!rememberStep(view,target<current))return false;
+        int next=current;
+        for(int wait=0;wait<60&&next==current;++wait){QThread::msleep(50);next=rememberIndex(view);}
+        if(next==current)return false;
+        current=next;
+    }
+    return current==target;
+}
 // Wait until a page has finished drawing: two consecutive screenshots must match.
 static QImage rememberSettledShot() {
     QThread::msleep(900);QImage previous;QElapsedTimer timer;timer.start();
@@ -431,31 +443,27 @@ static void rememberWork() {
         DiaryTutorSession memory(base,stateDir,notebookId);
         require(memory.enabled,"Memory is off for this notebook");
         origin=rememberIndex(view);require(origin>=0&&total>0,"Cannot read the current page");
-        const int count=qMin(memory.memoryPages,origin+1);
+        // The window is the newest pages of the notebook (its last pages) unless agent.json says "memory_window": "current".
+        const int top=memory.memoryWindowCurrent?origin:total-1;
+        const int count=qMin(memory.memoryPages,top+1);
         struct Shot {int index;QString id;QImage image;bool blank;};
         std::vector<Shot> shots;
-        // Capture the current page first, then step back; the view always returns to where it started.
+        // Walk from the window's last page back to its first; the view always returns to where it started.
         restoreNeeded=true;
+        require(rememberMoveTo(view,top),"The notebook did not move to its last page");
         for(int step=0;step<count;++step) {
             require(!cancelled,"Cancelled");
-            if(step>0) {
-                require(rememberStep(view,true),"Cannot move to the previous page");
-                int expected=origin-step;
-                for(int wait=0;wait<40&&rememberIndex(view)!=expected;++wait)QThread::msleep(50);
-                require(rememberIndex(view)==expected,"The notebook did not move to the previous page");
-            }
+            if(step>0)require(rememberMoveTo(view,top-step),"The notebook did not move to the previous page");
             state(QString("Reading page %1 of %2...").arg(step+1).arg(count));
             QImage full=rememberSettledShot();
             // The toolbar and the page counter are not page content.
             QImage page=full.copy(QRect(174,120,1353,1880));
             QImage clean=diaryWithoutSpecks(page);
             long dark=0;for(int y=0;y<clean.height();y+=2)for(int x=0;x<clean.width();x+=2)if(qGray(clean.pixel(x,y))<128)++dark;
-            shots.push_back({origin-step,rememberPageId(view),page,dark<150});
+            shots.push_back({top-step,rememberPageId(view),page,dark<150});
         }
         // Return to the starting page before spending time on the network.
-        for(int step=0;step<count-1;++step)rememberStep(view,false);
-        for(int wait=0;wait<60&&rememberIndex(view)!=origin;++wait)QThread::msleep(50);
-        require(rememberIndex(view)==origin,"Could not return to your page; use the notebook's page controls");
+        require(rememberMoveTo(view,origin),"Could not return to your page; use the notebook's page controls");
         restoreNeeded=false;
         qInfo("[reply] Pages captured in %lld ms (%zu pages)",timing.elapsed(),shots.size());
 
@@ -501,9 +509,7 @@ static void rememberWork() {
         qInfo("[reply] Notebook memory built: %d pages in %lld ms",written,timing.elapsed());
         state(QString("Notebook memory updated: %1 pages remembered").arg(written));
     } catch(const std::exception &error) {
-        if(restoreNeeded&&view&&origin>=0) { // leave the notebook on the page the user was on
-            for(int guard=0;guard<150&&rememberIndex(view)>=0&&rememberIndex(view)<origin;++guard)rememberStep(view,false),QThread::msleep(300);
-        }
+        if(restoreNeeded&&view&&origin>=0)rememberMoveTo(view,origin); // leave the notebook on the page the user was on
         qWarning("[reply] Remember failed: %s",error.what());
         state(QString::fromUtf8(error.what()));
     }

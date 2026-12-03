@@ -34,7 +34,7 @@ class DiaryTutorSession {
     QString folder,settingsFile;
     int recentExchanges=20;
 public:
-    bool enabled=false;QString profile;QString memoryNotes;bool persona=false;int memoryPages=25;QJsonArray history;QJsonObject apiReply;
+    bool enabled=false;QString profile;QString memoryNotes;bool persona=false;bool memoryWindowCurrent=false;int memoryPages=25;QJsonArray history;QJsonObject apiReply;
     static QString readText(const QString &path,qint64 limit,const char *what) {
         QFile f(path);if(!f.exists())return QString();
         if(!f.open(QIODevice::ReadOnly)||f.size()>limit)throw std::runtime_error(what);
@@ -97,6 +97,7 @@ public:
             if(o.contains("memory")&&!o.value("memory").toBool(true))return; // memory switched off for this notebook
             recentExchanges=qBound(1,o.value("recent_exchanges").toInt(20),100);
             memoryPages=qBound(1,o.value("memory_pages").toInt(25),100);
+            memoryWindowCurrent=o.value("memory_window").toString("end")=="current";
         }
         profile=readText(nbConfig+"/context.md",128*1024,"Cannot read tutor context");
         persona=!profile.trimmed().isEmpty();
@@ -143,7 +144,7 @@ public:
         QFile::setPermissions(folder+"/turns",QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);
         QString stamp=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
         if(!settingsFile.isEmpty()&&!QFile::exists(settingsFile)&&QDir().mkpath(QFileInfo(settingsFile).path())) // visible, editable defaults
-            diaryPrivateSave(settingsFile,QJsonDocument(QJsonObject{{"memory",true},{"recent_exchanges",recentExchanges},{"memory_pages",memoryPages}}).toJson());
+            diaryPrivateSave(settingsFile,QJsonDocument(QJsonObject{{"memory",true},{"recent_exchanges",recentExchanges},{"memory_pages",memoryPages},{"memory_window","end"}}).toJson());
         QJsonArray next=history;
         next.append(QJsonObject{{"role","user"},{"content",stamp+"\n"+learner}});
         next=diaryTutorCarry(next,apiReply);
