@@ -469,18 +469,25 @@ static void rememberWork() {
             }
             content.prepend(QJsonObject{{"type","input_text"},{"text",header}});
             QJsonObject payload{{"model",model},{"reasoning",QJsonObject{{"effort","low"}}},{"store",false},{"max_output_tokens",4096},
-                {"instructions","You index pages of a handwritten notebook so that an assistant can remember them later. Each page image is a rendering of the pen strokes on that page (colours kept, no template or typed text); a page may come in several overlapping parts, top to bottom, which you treat as one page. Return exactly one note for every page image you are given, in order, even for a page that looks blank (then write: Blank page.). For each page image write one note of 2 to 5 plain sentences: the topic or title, the key facts, formulas, decisions, questions and answers, and a brief description of any drawing or diagram. Quote exact figures, names and dates as written. Do not guess unreadable words; write [unclear]. Use the page number given before each image. Plain text only, no Markdown."},
+                {"instructions","You index pages of a handwritten notebook so that an assistant can remember them later. Each page image is a rendering of the pen strokes on that page (colours kept, no template or typed text); a page may come in several overlapping parts, top to bottom, which you treat as one page. Return exactly one note for each page, not one per image: when a page comes in several parts, combine them into a single note. For a page that is really empty write: Blank page. For each page image write one note of 2 to 5 plain sentences: the topic or title, the key facts, formulas, decisions, questions and answers, and a brief description of any drawing or diagram. Quote exact figures, names and dates as written. Do not guess unreadable words; write [unclear]. Use the page number given before each image. Plain text only, no Markdown."},
                 {"input",QJsonArray{QJsonObject{{"role","user"},{"content",content}}}},
                 {"text",QJsonObject{{"format",QJsonObject{{"type","json_schema"},{"name","notebook_page_notes"},{"strict",true},{"schema",schema}}}}}};
             payload.insert("service_tier",config.value("service_tier").toString("default"));
             auto reply=diaryApiRequest(payload,key,[]{return !cancelled;},false,{},provider);
             auto doc=QJsonDocument::fromJson(responseText(reply).toUtf8());
             require(doc.isObject(),"The notes could not be read");
-            for(auto item:doc.object().value("pages").toArray()){auto o=item.toObject();int page=o.value("page").toInt();QString note=o.value("note").toString().trimmed();
-                if(page>=1&&page<=total&&!note.isEmpty())notes[page-1]=note.left(4000);}
+            // One page per request, so the note belongs to the page that was sent whatever number the model repeats back.
+            // If it still sends several entries (one per image part), a real note is never replaced by "Blank page.".
+            for(auto item:doc.object().value("pages").toArray()){auto o=item.toObject();QString note=o.value("note").toString().trimmed();
+                int page=list.size()==1&&batch==1?list[from]->index+1:o.value("page").toInt();
+                if(page<1||page>total||note.isEmpty())continue;
+                const bool blank=note.startsWith("Blank page");
+                if(blank&&notes.contains(page-1)&&!notes.value(page-1).startsWith("Blank page"))continue;
+                notes[page-1]=note.left(4000);
+                qInfo("[reply] Page %d note: %s",page,qPrintable(note.left(60)));}
         }
         };
-        readPages(toRead,5);
+        readPages(toRead,1);
         // Pages the model skipped are retried one at a time, then given an honest placeholder.
         std::vector<Shot*> missing;for(auto *shot:toRead)if(!notes.contains(shot->index))missing.push_back(shot);
         if(!missing.empty()){qInfo("[reply] %zu pages had no note; retrying",missing.size());readPages(missing,1);}

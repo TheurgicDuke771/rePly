@@ -32,7 +32,9 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r9 | **Auto-send removed:** no pen monitor, zigzag detector or auto-send toolbar button; answers start only from the wand. Failed requests are logged (`[reply] Request failed: ...`). The patch now also covers `reply.qmd`, `reply.xovi` and `reply.map`. |
 | r10 | Web-search answers give only what was asked (no side notes about items outside the question's criteria). |
 | r11-r12 | **Per-notebook memory** (folder per notebook, scope stated to the model, legacy `agents.json` adopted once) and the **book** toolbar button that reads pages and writes page notes. Optional debug console (`"debug": true`). |
-| r13-r14 | The reader goes backward only: the current page and the `memory_pages - 1` pages before it. Page stepping waits for the page to change. r14: a page is skipped as blank only if it has almost no ink (dark samples < 12); the count is logged per page (`[reply] Page N: ... dark samples`). |
+| r13-r14 (superseded by r16) | The reader goes backward only: the current page and the `memory_pages - 1` pages before it. Page stepping waits for the page to change. r14: a page is skipped as blank only if it has almost no ink (dark samples < 12); the count is logged per page (`[reply] Page N: ... dark samples`). |
+| r16 | **Pages are read from the notebook's stroke files** (`.rm`, drawn in full by `rmpage.h`), not from screenshots: no zoom, scrolling or page turning, writing outside the screen is included, and the notebook view is never touched. Pages taller than 1900 px are sent as overlapping parts. Not drawn: typed text, PDF backgrounds, templates. |
+| r17 | One page per model request (a page's parts could produce a second "Blank page." entry that replaced the real note). |
 
 ## Building
 
@@ -159,7 +161,7 @@ Every notebook that you ask a question in gets its own folder; nothing needs map
 
 **What the model remembers**, and is told in every request: the newest `recent_exchanges` question and answer pairs, plus the page notes for at most the last `memory_pages` pages. It is told that anything else is not remembered and that the notes may be out of date. A non-empty `context.md` also switches on the personal-assistant behaviour.
 
-**Page notes:** tap the **book** button (left of the wand). rePly reads the current page and the pages before it (backward only, up to `memory_pages`), sends the screenshots to Claude in batches of five, writes the notes and returns to your page. It takes about a minute for 16 pages and costs a few cents at Haiku prices. Old notes for the notebook are replaced. Wait for "Notebook memory updated" before writing.
+**Page notes:** tap the **book** button (left of the wand). rePly reads the current page and the pages before it (backward only, up to `memory_pages`) from the notebook's stroke files, draws each page in full, sends one page at a time to Claude, and writes the notes. Your view never moves. It takes about two minutes for 25 pages and costs a few cents at Haiku prices; keep the tablet awake while it runs. Old notes for the notebook are replaced. Wait for "Notebook memory updated" before writing.
 
 Older setups with `agents.json` (notebook id mapped to a name) are adopted once into the new layout. These files hold personal text and stay on the tablet.
 
