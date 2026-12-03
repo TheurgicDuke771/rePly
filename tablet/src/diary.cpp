@@ -475,19 +475,20 @@ static void rememberWork() {
         QJsonObject schema{{"type","object"},{"additionalProperties",false},{"required",QJsonArray{"pages"}},
             {"properties",QJsonObject{{"pages",QJsonObject{{"type","array"},{"items",QJsonObject{{"type","object"},{"additionalProperties",false},
                 {"required",QJsonArray{"page","note"}},{"properties",QJsonObject{{"page",QJsonObject{{"type","integer"}}},{"note",QJsonObject{{"type","string"}}}}}}}}}}}};
-        const size_t batch=5;
-        for(size_t from=0;from<toRead.size();from+=batch) {
+        // Reads a list of pages in batches; the model sometimes leaves pages out, so the caller checks which notes arrived.
+        auto readPages=[&](const std::vector<Shot*> &list,size_t batch){
+        for(size_t from=0;from<list.size();from+=batch) {
             require(!cancelled,"Cancelled");
-            state(QString("Remembering pages %1 to %2 of %3...").arg(from+1).arg(qMin(from+batch,toRead.size())).arg(toRead.size()));
+            state(QString("Remembering pages %1 to %2 of %3...").arg(from+1).arg(qMin(from+batch,list.size())).arg(list.size()));
             QJsonArray content;QString header="Pages, in order (page numbers as shown in the notebook):";
-            for(size_t i=from;i<toRead.size()&&i<from+batch;++i){
-                QByteArray png;QBuffer buffer(&png);buffer.open(QIODevice::WriteOnly);toRead[i]->image.save(&buffer,"PNG");
-                content.append(QJsonObject{{"type","input_text"},{"text",QString("Page %1:").arg(toRead[i]->index+1)}});
+            for(size_t i=from;i<list.size()&&i<from+batch;++i){
+                QByteArray png;QBuffer buffer(&png);buffer.open(QIODevice::WriteOnly);list[i]->image.save(&buffer,"PNG");
+                content.append(QJsonObject{{"type","input_text"},{"text",QString("Page %1:").arg(list[i]->index+1)}});
                 content.append(QJsonObject{{"type","input_image"},{"detail","high"},{"image_url","data:image/png;base64,"+QString::fromLatin1(png.toBase64())}});
             }
             content.prepend(QJsonObject{{"type","input_text"},{"text",header}});
             QJsonObject payload{{"model",model},{"reasoning",QJsonObject{{"effort","low"}}},{"store",false},{"max_output_tokens",4096},
-                {"instructions","You index pages of a handwritten notebook so that an assistant can remember them later. For each page image write one note of 2 to 5 plain sentences: the topic or title, the key facts, formulas, decisions, questions and answers, and a brief description of any drawing or diagram. Quote exact figures, names and dates as written. Do not guess unreadable words; write [unclear]. Use the page number given before each image. Plain text only, no Markdown."},
+                {"instructions","You index pages of a handwritten notebook so that an assistant can remember them later. Return exactly one note for every page image you are given, in order, even for a page that looks blank (then write "Blank page."). For each page image write one note of 2 to 5 plain sentences: the topic or title, the key facts, formulas, decisions, questions and answers, and a brief description of any drawing or diagram. Quote exact figures, names and dates as written. Do not guess unreadable words; write [unclear]. Use the page number given before each image. Plain text only, no Markdown."},
                 {"input",QJsonArray{QJsonObject{{"role","user"},{"content",content}}}},
                 {"text",QJsonObject{{"format",QJsonObject{{"type","json_schema"},{"name","notebook_page_notes"},{"strict",true},{"schema",schema}}}}}};
             payload.insert("service_tier",config.value("service_tier").toString("default"));
@@ -497,6 +498,12 @@ static void rememberWork() {
             for(auto item:doc.object().value("pages").toArray()){auto o=item.toObject();int page=o.value("page").toInt();QString note=o.value("note").toString().trimmed();
                 if(page>=1&&page<=total&&!note.isEmpty())notes[page-1]=note.left(4000);}
         }
+        };
+        readPages(toRead,5);
+        // Pages the model skipped are retried one at a time, then given an honest placeholder.
+        std::vector<Shot*> missing;for(auto *shot:toRead)if(!notes.contains(shot->index))missing.push_back(shot);
+        if(!missing.empty()){qInfo("[reply] %zu pages had no note; retrying",missing.size());readPages(missing,1);}
+        for(auto *shot:toRead)if(!notes.contains(shot->index))notes[shot->index]="No note could be made for this page; it may be blank or unreadable.";
         // One file per page; only the window just read is kept, so the stated scope is true.
         for(const auto &old:QDir(memoryDir).entryInfoList({"*.md"},QDir::Files))QFile::remove(old.filePath());
         const QString stamp=QDateTime::currentDateTimeUtc().toString("yyyy-MM-dd HH:mm 'UTC'");
