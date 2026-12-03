@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <QMap>
+#include "rmpage.h"
 #include <QPointer>
 // Ink Diary prototype. GPL-3.0-only. See THIRD_PARTY.md.
 #include <atomic>
@@ -394,43 +395,15 @@ extern "C" char *diary_start(const char *arg) {
     return response(QJsonObject{{"ok",true}});
 }
 // ---- Notebook catch-up: read the last N pages into per-page memory notes ----
-// Walks back from the current page with the notebook view's own moveBackward/moveForward slots, takes a
-// screenshot of each page, asks the model for a short note per page, then returns to the starting page.
-static bool rememberStep(const QPointer<QObject> &view,bool back) {
-    bool ok=false;runOnGuiSync([&]{if(view)ok=QMetaObject::invokeMethod(view.data(),back?"moveBackward":"moveForward");});return ok;
-}
+// Collects each page from the notebook's own stroke file (no screen, no navigation), draws it in full, asks
+// the model for a short note per page and writes the notes. The notebook view is never touched.
 static int rememberIndex(const QPointer<QObject> &view) {
     int index=-1;runOnGuiSync([&]{if(view)index=view->property("currentPage").toInt();});return index;
-}
-static QString rememberPageId(const QPointer<QObject> &view) {
-    QString id;runOnGuiSync([&]{if(view)id=view->property("currentPageId").toString();});return id;
-}
-// Step the view to an absolute page index (0-based), one page at a time.
-static bool rememberMoveTo(const QPointer<QObject> &view,int target) {
-    int current=rememberIndex(view);
-    for(int guard=0;guard<400&&current>=0&&current!=target;++guard) {
-        if(!rememberStep(view,target<current))return false;
-        int next=current;
-        for(int wait=0;wait<60&&next==current;++wait){QThread::msleep(50);next=rememberIndex(view);}
-        if(next==current)return false;
-        current=next;
-    }
-    return current==target;
-}
-// Wait until a page has finished drawing: two consecutive screenshots must match.
-static QImage rememberSettledShot() {
-    QThread::msleep(900);QImage previous;QElapsedTimer timer;timer.start();
-    for(;;) {
-        QImage image=memoryCapture();
-        if(image.isNull())throw std::runtime_error("Cannot capture pages on this device");
-        if(!previous.isNull()&&diarySameInk(previous,image))return image;
-        previous=image;if(timer.elapsed()>3000)return image;QThread::msleep(300);
-    }
 }
 static void rememberWork() {
     QElapsedTimer timing;timing.start();
     QPointer<QObject> view=originView;
-    bool restoreNeeded=false;int origin=-1;
+    int origin=-1;
     try {
         require(view,"Open a notebook first");
         QString notebookId;int total=0;
@@ -446,26 +419,31 @@ static void rememberWork() {
         // The window is the memory_pages pages ending at the current page (the current page and the ones before it).
         const int top=origin;
         const int count=qMin(memory.memoryPages,top+1);
-        struct Shot {int index;QString id;QImage image;bool blank;};
+        // Pages are read from the notebook's own stroke files, not from the screen: that is deterministic, needs no
+        // zoom or scrolling, never moves your view, and includes writing that is outside the visible area.
+        const QString docDir="/home/root/.local/share/remarkable/xochitl/"+notebookId;
+        QStringList pageIds;
+        {
+            QFile content(docDir+".content");require(content.open(QIODevice::ReadOnly),"Cannot read the notebook's page list");
+            auto root=QJsonDocument::fromJson(content.readAll()).object();
+            for(auto item:root.value("cPages").toObject().value("pages").toArray())pageIds<<item.toObject().value("id").toString();
+            if(pageIds.isEmpty())for(auto item:root.value("pages").toArray())pageIds<<item.toString();
+            require(top<pageIds.size(),"The notebook's page list does not match the open notebook");
+        }
+        struct Shot {int index;QString id;QList<QImage> images;bool blank;};
         std::vector<Shot> shots;
-        // Walk back from the current page; the view always returns to where it started.
-        restoreNeeded=true;
         for(int step=0;step<count;++step) {
             require(!cancelled,"Cancelled");
-            if(step>0)require(rememberMoveTo(view,top-step),"The notebook did not move to the previous page");
-            state(QString("Reading page %1 of %2...").arg(step+1).arg(count));
-            QImage full=rememberSettledShot();
-            // Keep the whole screen below the toolbar (margins and bottom edge included).
-            QImage page=full.copy(QRect(0,120,full.width(),full.height()-120)); // everything on screen below the toolbar, margins included
-            QImage clean=diaryWithoutSpecks(page);
-            long dark=0;for(int y=0;y<clean.height();y+=2)for(int x=0;x<clean.width();x+=2)if(qGray(clean.pixel(x,y))<128)++dark;
-            qInfo("[reply] Page %d: %ld dark samples",top-step+1,dark);
-            shots.push_back({top-step,rememberPageId(view),page,dark<12});
+            const int index=top-step;const QString pageId=pageIds.value(index);
+            state(QString("Collecting page %1 of %2...").arg(step+1).arg(count));
+            QFile rm(docDir+"/"+pageId+".rm");
+            std::vector<DiaryRmStroke> strokes;
+            if(rm.exists()&&rm.open(QIODevice::ReadOnly))require(diaryRmStrokes(rm.readAll(),strokes),"A page file has a format this version cannot read");
+            int drawn=0;QImage image=diaryRenderRm(strokes,6000,&drawn);
+            qInfo("[reply] Page %d: %d strokes, image %dx%d",index+1,drawn,image.width(),image.height());
+            shots.push_back({index,pageId,diaryRmParts(image),image.isNull()});
         }
-        // Return to the starting page before spending time on the network.
-        require(rememberMoveTo(view,origin),"Could not return to your page; use the notebook's page controls");
-        restoreNeeded=false;
-        qInfo("[reply] Pages captured in %lld ms (%zu pages)",timing.elapsed(),shots.size());
+        qInfo("[reply] Pages collected in %lld ms (%zu pages)",timing.elapsed(),shots.size());
 
         QDir().mkpath(stateDir+"/notebooks/"+notebookId+"/memories");
         const QString memoryDir=stateDir+"/notebooks/"+notebookId+"/memories";
@@ -482,13 +460,16 @@ static void rememberWork() {
             state(QString("Remembering pages %1 to %2 of %3...").arg(from+1).arg(qMin(from+batch,list.size())).arg(list.size()));
             QJsonArray content;QString header="Pages, in order (page numbers as shown in the notebook):";
             for(size_t i=from;i<list.size()&&i<from+batch;++i){
-                QByteArray png;QBuffer buffer(&png);buffer.open(QIODevice::WriteOnly);list[i]->image.save(&buffer,"PNG");
-                content.append(QJsonObject{{"type","input_text"},{"text",QString("Page %1:").arg(list[i]->index+1)}});
-                content.append(QJsonObject{{"type","input_image"},{"detail","high"},{"image_url","data:image/png;base64,"+QString::fromLatin1(png.toBase64())}});
+                const auto &images=list[i]->images;
+                for(int part=0;part<images.size();++part){
+                    QByteArray png;QBuffer buffer(&png);buffer.open(QIODevice::WriteOnly);images[part].save(&buffer,"PNG");
+                    content.append(QJsonObject{{"type","input_text"},{"text",images.size()>1?QString("Page %1 (part %2 of %3, top to bottom, parts overlap slightly):").arg(list[i]->index+1).arg(part+1).arg(images.size()):QString("Page %1:").arg(list[i]->index+1)}});
+                    content.append(QJsonObject{{"type","input_image"},{"detail","high"},{"image_url","data:image/png;base64,"+QString::fromLatin1(png.toBase64())}});
+                }
             }
             content.prepend(QJsonObject{{"type","input_text"},{"text",header}});
             QJsonObject payload{{"model",model},{"reasoning",QJsonObject{{"effort","low"}}},{"store",false},{"max_output_tokens",4096},
-                {"instructions","You index pages of a handwritten notebook so that an assistant can remember them later. Return exactly one note for every page image you are given, in order, even for a page that looks blank (then write "Blank page."). For each page image write one note of 2 to 5 plain sentences: the topic or title, the key facts, formulas, decisions, questions and answers, and a brief description of any drawing or diagram. Quote exact figures, names and dates as written. Do not guess unreadable words; write [unclear]. Use the page number given before each image. Plain text only, no Markdown."},
+                {"instructions","You index pages of a handwritten notebook so that an assistant can remember them later. Each page image is a rendering of the pen strokes on that page (colours kept, no template or typed text); a page may come in several overlapping parts, top to bottom, which you treat as one page. Return exactly one note for every page image you are given, in order, even for a page that looks blank (then write: Blank page.). For each page image write one note of 2 to 5 plain sentences: the topic or title, the key facts, formulas, decisions, questions and answers, and a brief description of any drawing or diagram. Quote exact figures, names and dates as written. Do not guess unreadable words; write [unclear]. Use the page number given before each image. Plain text only, no Markdown."},
                 {"input",QJsonArray{QJsonObject{{"role","user"},{"content",content}}}},
                 {"text",QJsonObject{{"format",QJsonObject{{"type","json_schema"},{"name","notebook_page_notes"},{"strict",true},{"schema",schema}}}}}};
             payload.insert("service_tier",config.value("service_tier").toString("default"));
@@ -510,13 +491,12 @@ static void rememberWork() {
         int written=0;
         for(const auto &shot:shots) {
             QString note=notes.value(shot.index);if(note.isEmpty())continue;
-            QString body=QString("Page %1 of %2 (read %3, from a screenshot; may be out of date): %4\n").arg(shot.index+1).arg(total).arg(stamp,note);
+            QString body=QString("Page %1 of %2 (read %3, drawn from the pen strokes, so typed text and PDF backgrounds are not included; may be out of date): %4\n").arg(shot.index+1).arg(total).arg(stamp,note);
             diaryPrivateSave(memoryDir+QString("/page-%1_%2.md").arg(shot.index+1,4,10,QChar('0')).arg(shot.id.left(8)),body.toUtf8());++written;
         }
         qInfo("[reply] Notebook memory built: %d pages in %lld ms",written,timing.elapsed());
         state(QString("Notebook memory updated: %1 pages remembered").arg(written));
     } catch(const std::exception &error) {
-        if(restoreNeeded&&view&&origin>=0)rememberMoveTo(view,origin); // leave the notebook on the page the user was on
         qWarning("[reply] Remember failed: %s",error.what());
         state(QString::fromUtf8(error.what()));
     }
