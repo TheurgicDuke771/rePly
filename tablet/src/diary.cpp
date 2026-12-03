@@ -459,7 +459,8 @@ static void rememberWork() {
             QImage page=full.copy(QRect(174,120,1353,1880));
             QImage clean=diaryWithoutSpecks(page);
             long dark=0;for(int y=0;y<clean.height();y+=2)for(int x=0;x<clean.width();x+=2)if(qGray(clean.pixel(x,y))<128)++dark;
-            shots.push_back({top-step,rememberPageId(view),page,dark<150});
+            qInfo("[reply] Page %d: %ld dark samples",top-step+1,dark);
+            shots.push_back({top-step,rememberPageId(view),page,dark<12});
         }
         // Return to the starting page before spending time on the network.
         require(rememberMoveTo(view,origin),"Could not return to your page; use the notebook's page controls");
