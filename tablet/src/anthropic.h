@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <stdexcept>
 
@@ -29,6 +30,20 @@ inline QString tomClaudeWebSearchType(const QString &model) {
     return "web_search_20260209";
 }
 
+// Anthropic structured outputs reject numeric range keywords ("minimum",
+// "maximum", ...) with HTTP 400. The app re-validates every range itself, so
+// drop them (recursively) from the schema sent to Claude.
+inline QJsonValue tomClaudeSchema(const QJsonValue &v) {
+    static const QStringList unsupported{"minimum","maximum","exclusiveMinimum","exclusiveMaximum","multipleOf"};
+    if(v.isObject()) {
+        QJsonObject out;auto o=v.toObject();
+        for(auto it=o.begin();it!=o.end();++it)if(!unsupported.contains(it.key()))out.insert(it.key(),tomClaudeSchema(it.value()));
+        return out;
+    }
+    if(v.isArray()) {QJsonArray out;for(auto item:v.toArray())out.append(tomClaudeSchema(item));return out;}
+    return v;
+}
+
 // Convert our internal Responses-shaped request into Anthropic Messages.
 inline QJsonObject tomClaudePayload(const QJsonObject &p) {
     QJsonArray messages;
@@ -47,11 +62,19 @@ inline QJsonObject tomClaudePayload(const QJsonObject &p) {
         }
         if(!content.isEmpty())messages.append(QJsonObject{{"role",role},{"content",content}});
     }
+    // Notebook-agent mode replays saved history with every request, and OpenAI's
+    // server-side compaction setting does not exist for Claude, so bound it here:
+    // keep the newest messages (the last one is the current request with the page
+    // image) and make sure the conversation still starts with a user message.
+    constexpr int maxMessages=40;
+    while(messages.size()>maxMessages)messages.removeFirst();
+    while(messages.size()>1&&messages.first().toObject().value("role").toString()!="user")messages.removeFirst();
+
     const QString model=p.value("model").toString();
     QString system=p.value("instructions").toString();
     QJsonObject outputConfig;
     auto schema=p.value("text").toObject().value("format").toObject().value("schema").toObject();
-    if(!schema.isEmpty())outputConfig.insert("format",QJsonObject{{"type","json_schema"},{"schema",schema}});
+    if(!schema.isEmpty())outputConfig.insert("format",QJsonObject{{"type","json_schema"},{"schema",tomClaudeSchema(schema)}});
 
     // Reasoning effort. Current Claude models think adaptively by default;
     // effort controls how much. Older models reject the parameter.

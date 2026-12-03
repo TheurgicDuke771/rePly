@@ -19,6 +19,27 @@ int main(){
  assert(c["output_config"].toObject().contains("format"));
  p.insert("model","claude-haiku-4-5");c=tomClaudePayload(p);assert(!c["output_config"].toObject().contains("effort"));
 
+ // Notebook-agent history is bounded: newest messages kept, current request (with image) last, first message is a user turn.
+ {QJsonArray history;
+  for(int i=0;i<70;++i)history.append(QJsonObject{{"role",i%2?"assistant":"user"},{"content",QString("turn %1").arg(i)}});
+  history.append(QJsonObject{{"role","user"},{"content",QJsonArray{QJsonObject{{"type","input_text"},{"text","now"}},QJsonObject{{"type","input_image"},{"image_url","data:image/png;base64,YWJj"}}}}});
+  QJsonObject q=p;q.insert("input",history);
+  auto m=tomClaudePayload(q)["messages"].toArray();
+  assert(m.size()<=40&&m.size()>=2);
+  assert(m.first().toObject()["role"]=="user");
+  auto lastContent=m.last().toObject()["content"].toArray();assert(lastContent.size()==2&&lastContent[1].toObject()["type"]=="image");
+  // Short histories are untouched.
+  QJsonObject small=p;small.insert("input",QJsonArray{history[0],history[1],history.last()});
+  assert(tomClaudePayload(small)["messages"].toArray().size()==3);}
+
+ // Anthropic rejects numeric range keywords in structured-output schemas (HTTP 400); they must be stripped, nested too.
+ {QJsonObject num{{"type","integer"},{"minimum",1},{"maximum",10}};
+  QJsonObject nested{{"type","object"},{"properties",QJsonObject{{"n",num},{"rows",QJsonObject{{"type","array"},{"items",QJsonObject{{"type","number"},{"exclusiveMinimum",0},{"multipleOf",2}}}}}}}};
+  QJsonObject q=p;q.insert("text",QJsonObject{{"format",QJsonObject{{"schema",nested}}}});
+  auto out=tomClaudePayload(q)["output_config"].toObject()["format"].toObject()["schema"].toObject();
+  auto n=out["properties"].toObject()["n"].toObject();assert(n["type"]=="integer"&&!n.contains("minimum")&&!n.contains("maximum"));
+  auto item=out["properties"].toObject()["rows"].toObject()["items"].toObject();assert(item["type"]=="number"&&!item.contains("exclusiveMinimum")&&!item.contains("multipleOf"));}
+
  // Web search payload -> server tool, no forced tool_choice.
  auto search=diarySearchPayload("Who won yesterday?","claude-opus-5-5","UTC");
  auto cs=tomClaudePayload(search);
