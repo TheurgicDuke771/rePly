@@ -352,7 +352,7 @@ void work() {
         qInfo("[reply] Finished at %lld ms",timing.elapsed());
         state(live ? "Answer written in black ink" : resultAnswer.image ? "Grayscale image added; scroll down if needed" : !resultAnswer.diagram.isEmpty() ? "Diagram added; scroll down if needed" : resultAnswer.plot ? "Plot added; scroll down if needed" : resultAnswer.search ? (web.sources.isEmpty() ? "Web answer added; source links unavailable" : "Web answer + sources added") : "Answer added; scroll down if needed");
 
-    } catch(const std::exception &error) { state(continuedWriting ? "Writing continued; finish with a zigzag" : QString::fromUtf8(error.what())); }
+    } catch(const std::exception &error) { qWarning("[reply] Request failed: %s",error.what()); state(continuedWriting ? "Writing continued; finish with a zigzag" : QString::fromUtf8(error.what())); }
     feedbackShow(false,completed);
     busy=false;
 }
