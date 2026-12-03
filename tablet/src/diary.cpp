@@ -455,8 +455,8 @@ static void rememberWork() {
             if(step>0)require(rememberMoveTo(view,top-step),"The notebook did not move to the previous page");
             state(QString("Reading page %1 of %2...").arg(step+1).arg(count));
             QImage full=rememberSettledShot();
-            // The toolbar and the page counter are not page content.
-            QImage page=full.copy(QRect(174,120,1353,1880));
+            // Keep the whole screen below the toolbar (margins and bottom edge included).
+            QImage page=full.copy(QRect(0,120,full.width(),full.height()-120)); // everything on screen below the toolbar, margins included
             QImage clean=diaryWithoutSpecks(page);
             long dark=0;for(int y=0;y<clean.height();y+=2)for(int x=0;x<clean.width();x+=2)if(qGray(clean.pixel(x,y))<128)++dark;
             qInfo("[reply] Page %d: %ld dark samples",top-step+1,dark);
