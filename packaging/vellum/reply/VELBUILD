@@ -1,7 +1,7 @@
 maintainer="Local Build <local@example.com>"
 pkgname=reply
 pkgver=0.1.0_beta1
-pkgrel=10
+pkgrel=18
 upstream_author="vudh-dev"
 category="apps"
 pkgdesc="Handwrite a question, tap the toolbar wand, and OpenAI or Claude answers in editable ink"
@@ -69,7 +69,7 @@ package() {
 		"$pkgdir"/home/root/.vellum/bin/reply-config
 	install -Dm644 -t "$pkgdir"/home/root/.config/reply \
 		fonts/Caveat.ttf fonts/DejaVuSansMono.ttf \
-		icons/detect.svg icons/detect-active.svg icons/wand.svg
+		icons/remember.svg icons/wand.svg
 	install -Dm644 fonts/OFL.txt "$pkgdir"/home/root/.vellum/share/licenses/reply/Caveat-OFL.txt
 	install -Dm644 fonts/DejaVu-LICENSE.txt "$pkgdir"/home/root/.vellum/share/licenses/reply/DejaVu-LICENSE.txt
 }
@@ -115,7 +115,7 @@ rePly-4851e8d6c9e400957f3afa94070a2d000783971e.tar.gz
 xovi-2b99649f5e4fd6288be7792a8570bd16418adb70.tar.gz
 af34cfbd8ee1bf1111b19cefbd76a3b10ee023fd96e72e285e00cf2e05e2890e02cd6cdd7f236057c7d65abea8c75640dae579483bc20e2cd3331deaaf0b2aa0
 remarkable-production-image-5.8.203-ferrari-public-x86_64-toolchain.sh
-5c55ab5c32f538a769b00899cf594325c5c42f10eded56f503b97f0bd61cba5b89892b35e5e6b1d16524db9a5a0bcb1323bee3e23edc44d18364cf28d89fb729
+a678cbd3d724555d2ef7717c991694d0a1e9f017d05579be34550395e9b1a0521a860af8691720439361b97100ba1a035807b50b2c72942b4c7a7e131bb657aa
 claude-tools.patch
 1bbc4815e1c8c44246a66d91ab8bab1d2b530c220f01e37ff6cc848c9d783c332355d7bf5612d0b0a1e20ccf7ce492ec28b7f050175edaf2726acba474d4c6f0
 reply-config'

@@ -35,6 +35,7 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r13-r14 (superseded by r16) | The reader goes backward only: the current page and the `memory_pages - 1` pages before it. Page stepping waits for the page to change. r14: a page is skipped as blank only if it has almost no ink (dark samples < 12); the count is logged per page (`[reply] Page N: ... dark samples`). |
 | r16 | **Pages are read from the notebook's stroke files** (`.rm`, drawn in full by `rmpage.h`), not from screenshots: no zoom, scrolling or page turning, writing outside the screen is included, and the notebook view is never touched. Pages taller than 1900 px are sent as overlapping parts. Not drawn: typed text, PDF backgrounds, templates. |
 | r17 | One page per model request (a page's parts could produce a second "Blank page." entry that replaced the real note). |
+| r18 | **Fix:** notes from a one-page request always belong to the page sent. Before, the model's own page number was used: notes with an out-of-range number were dropped (placeholders for pages with writing, 9 of 25 on device), and a second note for a page replaced the first. Several notes for one page are now joined. Skipped notes and replies with no usable note are logged (`[reply] Note skipped ...`, `[reply] No usable note ...`). On device: 25 of 25 pages noted on the first pass. |
 
 ## Building
 
