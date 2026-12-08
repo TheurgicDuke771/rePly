@@ -474,17 +474,24 @@ static void rememberWork() {
                 {"text",QJsonObject{{"format",QJsonObject{{"type","json_schema"},{"name","notebook_page_notes"},{"strict",true},{"schema",schema}}}}}};
             payload.insert("service_tier",config.value("service_tier").toString("default"));
             auto reply=diaryApiRequest(payload,key,[]{return !cancelled;},false,{},provider);
-            auto doc=QJsonDocument::fromJson(responseText(reply).toUtf8());
+            const QString text=responseText(reply);
+            auto doc=QJsonDocument::fromJson(text.toUtf8());
             require(doc.isObject(),"The notes could not be read");
-            // One page per request, so the note belongs to the page that was sent whatever number the model repeats back.
-            // If it still sends several entries (one per image part), a real note is never replaced by "Blank page.".
+            // When this request held one page, every entry belongs to that page whatever number the model repeats back
+            // (it sometimes echoes a number from the handwriting, or 0). Several entries (one per image part or per
+            // dated section) are joined, not overwritten, and a real note is never replaced by "Blank page.".
+            const bool single=qMin(from+batch,list.size())-from==1;
+            bool accepted=false;
             for(auto item:doc.object().value("pages").toArray()){auto o=item.toObject();QString note=o.value("note").toString().trimmed();
-                int page=list.size()==1&&batch==1?list[from]->index+1:o.value("page").toInt();
-                if(page<1||page>total||note.isEmpty())continue;
+                int page=single?list[from]->index+1:o.value("page").toInt();
+                if(page<1||page>total||note.isEmpty()){qInfo("[reply] Note skipped (page %d, %lld chars)",o.value("page").toInt(),(long long)note.size());continue;}
                 const bool blank=note.startsWith("Blank page");
-                if(blank&&notes.contains(page-1)&&!notes.value(page-1).startsWith("Blank page"))continue;
-                notes[page-1]=note.left(4000);
+                const QString old=notes.value(page-1);
+                const bool oldReal=!old.isEmpty()&&!old.startsWith("Blank page");
+                if(blank&&oldReal)continue;
+                notes[page-1]=(single&&oldReal?old+" "+note:note).left(4000);accepted=true;
                 qInfo("[reply] Page %d note: %s",page,qPrintable(note.left(60)));}
+            if(!accepted)qInfo("[reply] No usable note in reply for page %d: %s",list[from]->index+1,qPrintable(text.left(300)));
         }
         };
         readPages(toRead,1);
