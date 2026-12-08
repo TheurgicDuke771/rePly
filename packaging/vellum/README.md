@@ -46,10 +46,10 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 
 - The patch is regenerated from the commit being built, so you never run `update-patch.sh` for CI. The checksums of the downloaded sources (upstream rePly, xovi, the reMarkable SDK) are verified as committed in `VELBUILD`.
 - On `main`, the apk is signed with the `reply-ci` key (secret `REPLY_CI_SIGNING_KEY` in the `release` environment, usable from `main` only) and published as release `reply-<pkgver>-r<pkgrel>` with `reply-aarch64.apk`, `install-reply.sh`, `reply-ci.rsa.pub` and `SHA256SUMS`. Every build is also kept as a workflow artifact.
-- Pull requests build with a throwaway key and publish nothing.
+- `main` is protected: changes arrive by pull request and are **squash-merged** (one PR = one commit on `main`). Every PR runs two required checks: `tablet-changes` decides whether `tablet/` or `packaging/vellum/` (not `*.md`) changed; if so, `tablet-apk` builds the apk with a throwaway key (nothing published) and must pass, otherwise it is skipped and the PR can merge at once.
 - **Bump `pkgrel` for every change you want on the tablet.** If a version is already released and `tablet/` or the recipe changed since, the run fails and asks for the bump (vellum only upgrades to a higher version).
 
-Release flow from any machine: change `tablet/`, bump `pkgrel` in `reply/VELBUILD`, add a line to the version history, push to `main`, wait for the **Tablet apk** run, then install from the tablet (below).
+Release flow from any machine: on a branch, change `tablet/`, bump `pkgrel` in `reply/VELBUILD` and add a line to the version history; open a PR, wait for `tablet-apk` to pass, squash-merge it; the run on `main` publishes the release; then install from the tablet (below).
 
 ### Rotating the CI key
 

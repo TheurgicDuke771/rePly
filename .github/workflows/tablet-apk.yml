@@ -9,6 +9,9 @@
 #   Pull requests build with a throwaway key and publish nothing.
 # - A release is created once per pkgver-pkgrel. If that version is already released and the package inputs
 #   changed since, the run fails: bump pkgrel in packaging/vellum/reply/VELBUILD.
+# - Pull requests: the workflow runs on every PR so its checks always report (main requires `tablet-changes` and
+#   `tablet-apk`). `tablet-changes` decides whether the tablet package is affected; if not (docs, desktop app, ...),
+#   `tablet-apk` is skipped, which GitHub counts as passing, so the PR can merge without a build.
 name: Tablet apk
 on:
   push:
@@ -18,12 +21,7 @@ on:
       - 'packaging/vellum/**'
       - '!packaging/vellum/**/*.md'
       - '.github/workflows/tablet-apk.yml'
-  pull_request:
-    paths:
-      - 'tablet/**'
-      - 'packaging/vellum/**'
-      - '!packaging/vellum/**/*.md'
-      - '.github/workflows/tablet-apk.yml'
+  pull_request: # no path filter: required checks must always report (see tablet-changes)
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +33,37 @@ env:
   VBUILD_SHA256: 9ae1879d2d3f7aeaa315e7cc068445faeacbc881be847d99ae3e43458b16093f
   KEY_NAME: reply-ci
 jobs:
-  apk:
+  tablet-changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tablet: ${{ steps.diff.outputs.tablet }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Does this PR change the tablet package?
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          # Same paths as the push trigger above.
+          if git diff --quiet "$BASE...$HEAD" -- tablet packaging/vellum ':(exclude,glob)packaging/vellum/**/*.md' .github/workflows/tablet-apk.yml; then
+            echo "tablet=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No tablet or packaging changes: tablet-apk is skipped."
+          else
+            echo "tablet=true" >> "$GITHUB_OUTPUT"
+            git diff --stat "$BASE...$HEAD" -- tablet packaging/vellum ':(exclude,glob)packaging/vellum/**/*.md' .github/workflows/tablet-apk.yml
+          fi
+
+  tablet-apk:
+    needs: tablet-changes
+    # On push/dispatch tablet-changes is skipped, so !cancelled() is needed for this job to run at all. On a PR it
+    # runs only when tablet-changes succeeded and found changes; if tablet-changes fails, that required check fails.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.tablet-changes.result == 'success' && needs.tablet-changes.outputs.tablet == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'release' || '' }}
