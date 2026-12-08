@@ -91,11 +91,8 @@ jobs:
           pkgver=$(sed -n 's/^pkgver=//p' "$velbuild")
           pkgrel=$(sed -n 's/^pkgrel=//p' "$velbuild")
           test -n "$base" && test -n "$pkgver" && test -n "$pkgrel"
-          # Same paths as packaging/vellum/update-patch.sh.
+          # The fork's tablet changes against the pinned upstream commit.
           git diff "$base" HEAD -- tablet/src tablet/tests tablet/reply.qmd tablet/reply.xovi tablet/reply.map tablet/icons > "$work/claude-tools.patch"
-          if ! cmp -s "$work/claude-tools.patch" packaging/vellum/reply/claude-tools.patch; then
-            echo "::notice::Committed claude-tools.patch differs from the tablet sources; building with the regenerated patch."
-          fi
           sum=$(sha512sum "$work/claude-tools.patch" | cut -d' ' -f1)
           # In the sha512sums block each checksum is on its own line, followed by the file name on the next line.
           # (claude-tools.patch also appears alone in source=, so only lines after sha512sums= count.)

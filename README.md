@@ -56,23 +56,25 @@ What changed compared with upstream `4851e8d`:
 - **Configurable pen speed:** `ink_step_px`, `ink_step_us`, `ink_stroke_us` in `config.json`. A Paper Pro wrote cleanly at 6 / 300 / 1500, about 35-55% faster than the defaults (2 / 1000 / 8000).
 - **On-device tool:** `reply-config` sets provider, key, model, effort and timezone without a restart.
 
-### Install it with vellum (local)
+### Install it with vellum
 
-Prerequisites: a Paper Pro on OS 3.29.x with developer mode and SSH, [vellum](https://github.com/vellum-dev/vellum) installed on the tablet, a backup of your notebooks, an Anthropic **API key from the Console**, and Docker plus [vbuild](https://github.com/Eeems/vbuild) 0.0.39 on your computer to build the package.
+Prerequisites: a Paper Pro on OS 3.29.x with developer mode and SSH, [vellum](https://github.com/vellum-dev/vellum) installed on the tablet, a backup of your notebooks and an Anthropic **API key from the Console**. Nothing needs to be built on your computer: GitHub Actions builds and signs the package and publishes it under [Releases](https://github.com/TheurgicDuke771/rePly/releases).
 
-1. **Build the package** (about 20 minutes; the SDK download is large). Copy `packaging/vellum/reply` into a vellum checkout's `packages/`, create a signing key once and keep it outside this repo, then run `./scripts/update-checksums.sh reply` and `./scripts/build-package.sh reply aarch64`. Full steps, including Apple Silicon, are in [packaging/vellum/README.md](packaging/vellum/README.md#building).
-2. **Install on the tablet:** copy the public key and the `.apk` over SSH, then
+1. **Trust the release signing key** (once per tablet; compare it with [`packaging/vellum/reply-ci.rsa.pub`](packaging/vellum/reply-ci.rsa.pub) first):
    ```sh
-   mv /home/root/vellum-dev.rsa.pub /home/root/.vellum/etc/apk/keys/   # first time only
-   vellum add /home/root/reply-<version>.apk
-   reply-config                       # provider, API key, model, effort
-   /home/root/xovi/rebuild_hashtable  # first install only
-   /home/root/xovi/start
+   ssh root@<tablet-ip> 'wget -qO /home/root/.vellum/etc/apk/keys/reply-ci.rsa.pub https://github.com/TheurgicDuke771/rePly/raw/main/packaging/vellum/reply-ci.rsa.pub'
    ```
+2. **Install the latest release:**
+   ```sh
+   ssh root@<tablet-ip> 'wget -qO- https://github.com/TheurgicDuke771/rePly/releases/latest/download/install-reply.sh | sh'
+   ```
+   On a first install, then run `reply-config` (provider, API key, model, effort), `/home/root/xovi/rebuild_hashtable` and `/home/root/xovi/start` on the tablet.
 3. **Change settings later** with `reply-config --effort low|medium|high`, `--model <id>`, `--show`. To feed the key without shell history: `ssh root@<tablet-ip> 'reply-config --provider anthropic --key-stdin' < /path/to/private/key-file`.
-4. **Upgrade:** `vellum add <new apk>` then `/home/root/xovi/start`. After a reboot run `/home/root/xovi/start`; after an OS update run `vellum reenable`.
+4. **Upgrade:** run the install command from step 2 again (it restarts the UI). After a reboot run `/home/root/xovi/start`; after an OS update run `vellum reenable`.
 
-Never commit the signing key, API keys, passwords, tablet addresses, `config.json` or built `.apk` files. Estimated running cost with Haiku 5.5 is a fraction of a cent per question (web search adds a per-search fee), so a $10 monthly budget goes a long way; set a spend limit in the Anthropic Console.
+Details, the release process and notebook memory are in [packaging/vellum/README.md](packaging/vellum/README.md); notes for contributors and coding agents are in [AGENTS.md](AGENTS.md).
+
+Never commit signing keys, API keys, passwords, tablet addresses, `config.json` or built `.apk` files. Estimated running cost with Haiku 5.5 is a fraction of a cent per question (web search adds a per-search fee), so a $10 monthly budget goes a long way; set a spend limit in the Anthropic Console.
 
 ## Compatibility
 
