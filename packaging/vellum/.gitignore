@@ -1,8 +1,10 @@
 # Nothing secret or generated belongs in this branch. Keep it that way.
 
-# Signing keys (private AND public: the tablet trusts the public one, the repo does not need it)
+# Signing keys. Private keys never belong here. The one exception is the CI key's PUBLIC half:
+# .github/workflows/tablet-apk.yml checks its signing secret against it, and releases ship it.
 *.rsa
 *.rsa.pub
+!reply-ci.rsa.pub
 *.pem
 *.key
 keys/

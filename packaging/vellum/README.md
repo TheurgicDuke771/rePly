@@ -4,7 +4,7 @@ Packaging for the reMarkable Paper Pro, using [vellum](https://github.com/vellum
 
 The Claude source changes live in `tablet/` (originally on `claude-tools-vellum`, now merged into `main`); `reply/claude-tools.patch` is generated from them.
 
-> **Secrets stay out of this repo.** Never commit signing keys (`*.rsa`, `*.rsa.pub`), API keys, passwords, tablet addresses, `config.json`, `agents.json`, `session.json`, built `.apk` files or the downloaded SDK. `.gitignore` here blocks the common names, but check `git status` before every commit.
+> **Secrets stay out of this repo.** Never commit signing keys (`*.rsa`; public keys too, except the CI key's public half `reply-ci.rsa.pub`), API keys, passwords, tablet addresses, `config.json`, `agents.json`, `session.json`, built `.apk` files or the downloaded SDK. `.gitignore` here blocks the common names, but check `git status` before every commit.
 
 ## What is here
 
@@ -13,7 +13,9 @@ The Claude source changes live in `tablet/` (originally on `claude-tools-vellum`
 | `reply/VELBUILD` | The package recipe. Builds `reply.so` from source in `ghcr.io/toltec-dev/base:v4.0` with reMarkable's public 3.28 ferrari SDK, applies `claude-tools.patch`, and installs under `/home/root/xovi`, `/home/root/.config/reply` and `/home/root/.vellum/bin`. |
 | `reply/claude-tools.patch` | The tablet-side changes (`tablet/src`, `tablet/tests`, `reply.qmd`, `reply.xovi`, `reply.map`) against upstream commit `4851e8d`. |
 | `reply/reply-config` | The on-device config tool (provider, key, model, effort, timezone). |
-| `update-patch.sh` | Regenerates `claude-tools.patch` from a branch (default `claude-tools-vellum`; use `main` now that the branches are merged). |
+| `update-patch.sh` | Regenerates `claude-tools.patch` from a branch (default `main`). CI regenerates it on every build, so this is only needed for local builds. |
+| `install-reply.sh` | Runs on the tablet: downloads the latest (or a given) release apk from GitHub, installs it with vellum and restarts the UI. |
+| `reply-ci.rsa.pub` | Public half of the CI signing key. The tablet trusts it; CI checks its signing secret against it. |
 | `run-host-tests.sh` | Compiles and runs all tablet tests on a Linux host with Qt 6: the 17 C++ tests in `tablet/tests`, `config-model.py` and `append.cjs` (19 checks, all passing on `main`). |
 | `vbuild-apple-silicon.patch` | Two small changes to vbuild 0.0.39 so it runs containers as `linux/amd64` on Apple Silicon. Only needed on an Apple Silicon Mac. |
 
@@ -36,8 +38,25 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r16 | **Pages are read from the notebook's stroke files** (`.rm`, drawn in full by `rmpage.h`), not from screenshots: no zoom, scrolling or page turning, writing outside the screen is included, and the notebook view is never touched. Pages taller than 1900 px are sent as overlapping parts. Not drawn: typed text, PDF backgrounds, templates. |
 | r17 | One page per model request (a page's parts could produce a second "Blank page." entry that replaced the real note). |
 | r18 | **Fix:** notes from a one-page request always belong to the page sent. Before, the model's own page number was used: notes with an out-of-range number were dropped (placeholders for pages with writing, 9 of 25 on device), and a second note for a page replaced the first. Several notes for one page are now joined. Skipped notes and replies with no usable note are logged (`[reply] Note skipped ...`, `[reply] No usable note ...`). On device: 25 of 25 pages noted on the first pass. |
+| r19 | **First CI build** (`.github/workflows/tablet-apk.yml`): same code as r18, built on GitHub and signed with the `reply-ci` key; installed with `install-reply.sh` from the GitHub release. |
 
-## Building
+## CI builds and releases (recommended)
+
+[`.github/workflows/tablet-apk.yml`](../../.github/workflows/tablet-apk.yml) builds the apk on GitHub's x86_64 runners (no emulation, no Mac needed) whenever `tablet/` or `packaging/vellum/` changes on `main`, and on manual runs (**Actions → Tablet apk → Run workflow**).
+
+- The patch is regenerated from the commit being built, so you never run `update-patch.sh` for CI. The checksums of the downloaded sources (upstream rePly, xovi, the reMarkable SDK) are verified as committed in `VELBUILD`.
+- On `main`, the apk is signed with the `reply-ci` key (secret `REPLY_CI_SIGNING_KEY` in the `release` environment, usable from `main` only) and published as release `reply-<pkgver>-r<pkgrel>` with `reply-aarch64.apk`, `install-reply.sh`, `reply-ci.rsa.pub` and `SHA256SUMS`. Every build is also kept as a workflow artifact.
+- Pull requests build with a throwaway key and publish nothing.
+- **Bump `pkgrel` for every change you want on the tablet.** If a version is already released and `tablet/` or the recipe changed since, the run fails and asks for the bump (vellum only upgrades to a higher version).
+
+Release flow from any machine: change `tablet/`, bump `pkgrel` in `reply/VELBUILD`, add a line to the version history, push to `main`, wait for the **Tablet apk** run, then install from the tablet (below).
+
+### Rotating the CI key
+
+Generate a new key, put its public half in `reply-ci.rsa.pub`, set the secret (`gh secret set REPLY_CI_SIGNING_KEY --env release < new.rsa`), delete the private file, and replace `/home/root/.vellum/etc/apk/keys/reply-ci.rsa.pub` on the tablet. Never keep the private key on disk or in this repo.
+
+## Building locally (optional)
+
 
 You need Docker (or Podman), `openssl`, and [vbuild](https://github.com/Eeems/vbuild) 0.0.39. The build downloads the ~500 MB SDK and pinned rePly and xovi sources.
 
@@ -101,11 +120,29 @@ Run vbuild from source with `PYTHONPATH` (the pip install does not include its `
    ```bash
    docker run --rm -v "$PWD":/repo:ro ubuntu:24.04 sh -ec 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq g++ pkg-config qt6-base-dev qt6-declarative-dev libqt6svg6-dev python3 nodejs; TMPDIR=/tmp sh /repo/packaging/vellum/run-host-tests.sh /repo'
    ```
-2. `packaging/vellum/update-patch.sh main` (from a checkout with the change committed).
-3. Bump `pkgrel`, run `update-checksums.sh reply`, build.
-4. Commit the new patch, `VELBUILD` and any docs to this branch.
+2. Bump `pkgrel` in `reply/VELBUILD` and add a version-history line.
+3. **With CI:** push to `main`; the **Tablet apk** workflow regenerates the patch, builds, signs and publishes the release.
+   **Locally:** `packaging/vellum/update-patch.sh main` (from a checkout with the change committed), run `update-checksums.sh reply` and build, then commit the new patch and `VELBUILD`.
 
 ## Installing on the tablet
+
+### From a GitHub release (recommended)
+
+Once per tablet, trust the CI key (compare it with `reply-ci.rsa.pub` in this repo first):
+
+```bash
+ssh root@<tablet-ip> 'wget -qO /home/root/.vellum/etc/apk/keys/reply-ci.rsa.pub https://github.com/TheurgicDuke771/rePly/raw/main/packaging/vellum/reply-ci.rsa.pub'
+```
+
+Then install or upgrade to the latest release (this restarts the UI):
+
+```bash
+ssh root@<tablet-ip> 'wget -qO- https://github.com/TheurgicDuke771/rePly/releases/latest/download/install-reply.sh | sh'
+```
+
+Add `-s -- reply-<pkgver>-r<pkgrel>` after `sh` for a specific release, or `-s -- --no-restart` to restart later. vellum checks the apk's signature against the trusted keys before installing. On a first install, also run `reply-config` and `/home/root/xovi/rebuild_hashtable` as below.
+
+### From a local build
 
 Prerequisites: developer mode, SSH, vellum installed, notebooks backed up, an Anthropic **API key from the Console** (a subscription login is not accepted for third-party tools). Use your own tablet address in place of `<tablet-ip>` and do not write it into this repo.
 

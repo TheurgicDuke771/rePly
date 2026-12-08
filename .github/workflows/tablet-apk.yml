@@ -1,0 +1,173 @@
+# Builds the rePly vellum package (reply-<ver>-r<N>.apk, aarch64, reMarkable Paper Pro "ferrari", OS 3.29.x)
+# and, on main, publishes it as a GitHub release that the tablet can download directly.
+#
+# - The tablet code is built from upstream rePly at VELBUILD's _commit plus claude-tools.patch. The patch is
+#   regenerated here from the commit being built, so it never goes stale; only its checksum line is rewritten.
+#   The checksums of the downloaded sources (upstream rePly, xovi, reMarkable SDK) are verified as committed.
+# - Signing: pushes to main and manual runs on main use the `release` environment (secret REPLY_CI_SIGNING_KEY,
+#   allowed on main only). The key must match packaging/vellum/reply-ci.rsa.pub, which the tablet trusts.
+#   Pull requests build with a throwaway key and publish nothing.
+# - A release is created once per pkgver-pkgrel. If that version is already released and the package inputs
+#   changed since, the run fails: bump pkgrel in packaging/vellum/reply/VELBUILD.
+name: Tablet apk
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tablet/**'
+      - 'packaging/vellum/**'
+      - '!packaging/vellum/**/*.md'
+      - '.github/workflows/tablet-apk.yml'
+  pull_request:
+    paths:
+      - 'tablet/**'
+      - 'packaging/vellum/**'
+      - '!packaging/vellum/**/*.md'
+      - '.github/workflows/tablet-apk.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tablet-apk-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  VBUILD_VERSION: '0.0.39'
+  VBUILD_SHA256: 9ae1879d2d3f7aeaa315e7cc068445faeacbc881be847d99ae3e43458b16093f
+  KEY_NAME: reply-ci
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'release' || '' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the patch is a diff against the pinned upstream commit; tags show what is released
+
+      - name: Install vbuild
+        run: |
+          curl -fsSL -o /usr/local/bin/vbuild "https://github.com/Eeems/vbuild/releases/download/$VBUILD_VERSION/vbuild-x86_64-glibc"
+          echo "$VBUILD_SHA256  /usr/local/bin/vbuild" | sha256sum -c -
+          chmod +x /usr/local/bin/vbuild
+
+      - name: Prepare package
+        id: pkg
+        run: |
+          set -eu
+          work="$RUNNER_TEMP/reply"
+          rm -rf "$work"; cp -r packaging/vellum/reply "$work"
+          velbuild="$work/VELBUILD"
+          base=$(sed -n 's/^_commit="\([0-9a-f]*\)"$/\1/p' "$velbuild")
+          pkgver=$(sed -n 's/^pkgver=//p' "$velbuild")
+          pkgrel=$(sed -n 's/^pkgrel=//p' "$velbuild")
+          test -n "$base" && test -n "$pkgver" && test -n "$pkgrel"
+          # Same paths as packaging/vellum/update-patch.sh.
+          git diff "$base" HEAD -- tablet/src tablet/tests tablet/reply.qmd tablet/reply.xovi tablet/reply.map tablet/icons > "$work/claude-tools.patch"
+          if ! cmp -s "$work/claude-tools.patch" packaging/vellum/reply/claude-tools.patch; then
+            echo "::notice::Committed claude-tools.patch differs from the tablet sources; building with the regenerated patch."
+          fi
+          sum=$(sha512sum "$work/claude-tools.patch" | cut -d' ' -f1)
+          # In the sha512sums block each checksum is on its own line, followed by the file name on the next line.
+          # (claude-tools.patch also appears alone in source=, so only lines after sha512sums= count.)
+          awk -v sum="$sum" '{ line[NR]=$0 } /^sha512sums=/ { sums=1 } sums && $0=="claude-tools.patch" { line[NR-1]=sum; found=1 }
+            END { if (!found) exit 1; for (i=1; i<NR; i++) print line[i]; printf "%s", line[NR] }' "$velbuild" > "$velbuild.new"
+          mv "$velbuild.new" "$velbuild"
+          {
+            echo "dir=$work"
+            echo "version=$pkgver-r$pkgrel"
+            echo "tag=reply-$pkgver-r$pkgrel"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building reply $pkgver-r$pkgrel (upstream $base + patch from ${GITHUB_SHA::7})"
+
+      - name: Release check
+        id: check
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          TAG: ${{ steps.pkg.outputs.tag }}
+        run: |
+          set -eu
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            # claude-tools.patch is regenerated from tablet/ above, so only the sources and the recipe count.
+            if git diff --quiet "$TAG" HEAD -- tablet packaging/vellum/reply ':!packaging/vellum/reply/claude-tools.patch'; then
+              echo "::notice::$TAG is already released from the same package inputs; nothing to publish."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::$TAG is already released but tablet/ or packaging/vellum/reply changed since. Bump pkgrel in packaging/vellum/reply/VELBUILD so the tablet sees an upgrade."
+              exit 1
+            fi
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Signing key
+        env:
+          SIGNING_KEY: ${{ secrets.REPLY_CI_SIGNING_KEY }}
+          TRUSTED: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        run: |
+          set -eu
+          mkdir -p ~/.config/vbuild; umask 077
+          key=~/.config/vbuild/"$KEY_NAME".rsa
+          if [ "$TRUSTED" = "true" ]; then
+            if [ -z "$SIGNING_KEY" ]; then echo "::error::REPLY_CI_SIGNING_KEY is not set in the release environment"; exit 1; fi
+            printf '%s\n' "$SIGNING_KEY" > "$key"
+            openssl rsa -in "$key" -pubout -out "$key.pub" 2>/dev/null
+            if ! cmp -s "$key.pub" packaging/vellum/reply-ci.rsa.pub; then
+              echo "::error::REPLY_CI_SIGNING_KEY does not match packaging/vellum/reply-ci.rsa.pub"; exit 1
+            fi
+          else
+            echo "::notice::Unpublished build: signing with a throwaway key the tablet does not trust."
+            openssl genrsa -out "$key" 4096 2>/dev/null
+            openssl rsa -in "$key" -pubout -out "$key.pub" 2>/dev/null
+          fi
+
+      - name: Build
+        env:
+          WORK: ${{ steps.pkg.outputs.dir }}
+        run: |
+          set -eu
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          export VBUILD_KEY_NAME="$KEY_NAME" CARCH=aarch64
+          export VBUILD_BASE_URL="https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}/packaging/vellum/reply/"
+          vbuild -C "$WORK" all
+          mkdir -p dist
+          cp "$WORK"/dist/aarch64/reply-*.apk dist/
+          ls -l dist
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f ~/.config/vbuild/*.rsa
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reply-${{ steps.pkg.outputs.version }}-aarch64
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish release
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pkg.outputs.tag }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          set -eu
+          apk=$(ls dist/reply-*.apk)
+          cp "$apk" dist/reply-aarch64.apk
+          cp packaging/vellum/install-reply.sh packaging/vellum/reply-ci.rsa.pub dist/
+          (cd dist && sha256sum reply-*.apk install-reply.sh reply-ci.rsa.pub > SHA256SUMS)
+          cat > notes.md <<EOF
+          rePly $VERSION for the reMarkable Paper Pro (aarch64, OS 3.29.x), built from ${GITHUB_SHA::7} and signed with the \`reply-ci\` key.
+
+          Install or upgrade on the tablet (over SSH):
+
+          \`\`\`sh
+          wget -qO- https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install-reply.sh | sh
+          \`\`\`
+
+          The tablet must trust \`reply-ci.rsa.pub\` (in \`/home/root/.vellum/etc/apk/keys/\`); see packaging/vellum/README.md.
+          EOF
+          gh release create "$TAG" dist/reply-*.apk dist/install-reply.sh dist/reply-ci.rsa.pub dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "rePly $VERSION (tablet)" --notes-file notes.md --latest
