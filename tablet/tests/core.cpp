@@ -98,6 +98,16 @@ int main(int argc,char **argv) {
     for(int i=5;i<=14;++i){ring.setPixelColor(i,5,Qt::black);ring.setPixelColor(i,14,Qt::black);ring.setPixelColor(5,i,Qt::black);ring.setPixelColor(14,i,Qt::black);}
     auto loop=letterPaths(ring);assert(loop.size()==1);assert(loop[0].first()==loop[0].last());
     QImage dot(8,8,QImage::Format_RGB32);dot.fill(Qt::white);dot.setPixelColor(4,4,Qt::black);assert(letterPaths(dot).size()==1);
+    {auto speck=letterPaths(dot)[0];assert(speck.boundingRect().width()<0.5&&speck.boundingRect().height()<0.5);}
+    // A filled list bullet thins to one pixel; it must still draw a dot of its own size.
+    QImage bullet(30,30,QImage::Format_RGB32);bullet.fill(Qt::white);
+    {QPainter p(&bullet);p.setPen(Qt::NoPen);p.setBrush(Qt::black);p.drawEllipse(QPointF(15,15),4,4);}
+    {auto marks=letterPaths(bullet);assert(marks.size()==1);auto box=marks[0].boundingRect();
+     assert(box.width()>=4&&box.width()<=9&&box.height()>=4&&box.height()<=9);assert(box.contains(QPointF(15,15))||QLineF(box.center(),QPointF(15,15)).length()<2);}
+    // Thinning must not erase a tiny full stop or i-dot.
+    QImage stop(10,10,QImage::Format_RGB32);stop.fill(Qt::white);
+    for(int y=4;y<6;++y)for(int x=4;x<6;++x)stop.setPixelColor(x,y,Qt::black);
+    {auto marks=letterPaths(stop);assert(marks.size()==1);double len=0;for(int i=1;i<marks[0].size();++i)len+=QLineF(marks[0][i-1],marks[0][i]).length();assert(len>=1);}
     QImage blank(8,8,QImage::Format_RGB32);blank.fill(Qt::white);assert(letterPaths(blank).empty());
     std::cout<<"PASS: placement boundaries, response parsing, incomplete/error/refusal handling, font rendering\n";
 }

@@ -1,5 +1,7 @@
 #pragma once
 #include <QAbstractTextDocumentLayout>
+#include <QFontMetricsF>
+#include <algorithm>
 #include <QImage>
 #include <QPainter>
 #include <QTextBlock>
@@ -7,6 +9,7 @@
 #include <QTextDocument>
 #include <QTextTable>
 #include <QTextLayout>
+#include <QTextList>
 #include <QUrl>
 #include <QRegularExpression>
 #include <cmath>
@@ -145,6 +148,27 @@ inline DiaryMarkdownImage renderDiaryMarkdown(const QString &text, const QString
             p.drawLine(QPointF(r.left(),r.center().y()),QPointF(r.right(),r.center().y()));
         }
         auto marker=b.blockFormat().marker();
+        if(b.textList()&&marker==QTextBlockFormat::MarkerType::NoMarker&&b.layout()&&b.layout()->lineCount()) {
+            // Qt's bullet is a disc a few pixels wide; with a small answer font it thins
+            // to a speck that writes no ink. Draw bullets sized from the body font.
+            const auto style=b.textList()->format().style();
+            if(style==QTextListFormat::ListDisc||style==QTextListFormat::ListCircle||style==QTextListFormat::ListSquare) {
+                auto line=b.layout()->lineAt(0);auto bounds=doc.documentLayout()->blockBoundingRect(b);
+                const qreal textX=bounds.left()+line.x(),top=bounds.top()+line.y();
+                const QFontMetricsF metrics(doc.defaultFont());
+                const qreal r=std::clamp(metrics.xHeight()*0.22,3.0,8.0);
+                const QPointF centre(textX-24-r,top+line.ascent()-metrics.xHeight()/2);
+                p.save();p.setCompositionMode(QPainter::CompositionMode_Clear);
+                p.fillRect(QRectF(textX-75,top-2,71,line.height()+4),Qt::transparent);p.restore();
+                p.save();p.setRenderHint(QPainter::Antialiasing);
+                if(style==QTextListFormat::ListCircle){p.setPen(QPen(Qt::black,2));p.setBrush(Qt::NoBrush);p.drawEllipse(centre,r,r);}
+                else {p.setPen(Qt::NoPen);p.setBrush(Qt::black);
+                    if(style==QTextListFormat::ListSquare)p.drawRect(QRectF(centre-QPointF(r*0.8,r*0.8),QSizeF(r*1.6,r*1.6)));
+                    else p.drawEllipse(centre,r,r);}
+                p.restore();
+            }
+            continue;
+        }
         if(!b.textList()||marker==QTextBlockFormat::MarkerType::NoMarker||!b.layout()||!b.layout()->lineCount())continue;
         auto line=b.layout()->lineAt(0);auto bounds=doc.documentLayout()->blockBoundingRect(b);
         qreal textX=bounds.left()+line.x();qreal top=bounds.top()+line.y();

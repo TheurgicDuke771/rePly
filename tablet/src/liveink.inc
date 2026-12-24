@@ -65,7 +65,8 @@ struct DiaryPenScope {
         });
     }
     bool selectBlack() {
-        bool ok=false;
+        bool ok=false;const double width=diaryInkThickness();
+        qInfo("[reply] Ink pen: black Fineliner, thickness %.1f",width);
         runOnGuiSync([&]{
             auto context=findActivePage();if(!context.controller)return;
             controller=context.controller;
@@ -82,8 +83,8 @@ struct DiaryPenScope {
             tool=pen->property("tool");color=pen->property("color");thickness=pen->property("thickness");
             active=settings->property("activeTool");forceMove=settings->property("forceMoveTool");changed=true;
             ok=settings->setProperty("activeTool","primary") && settings->setProperty("forceMoveTool",false)
-                && pen->setProperty("tool",fineliner) && pen->setProperty("color",black) && pen->setProperty("thickness",2.0);
-            ok=ok && pen->property("color").toInt()==black && pen->property("tool").toInt()==fineliner && pen->property("thickness").toDouble()==2.0;
+                && pen->setProperty("tool",fineliner) && pen->setProperty("color",black) && pen->setProperty("thickness",width);
+            ok=ok && pen->property("color").toInt()==black && pen->property("tool").toInt()==fineliner && pen->property("thickness").toDouble()==width;
         });return ok;
     }
 };
@@ -99,7 +100,7 @@ QJsonObject writeLiveInk(const QImage &image,const QPointF &offset,const QSize &
     });
     if(!stableViewport)return failure("viewport","Cannot establish the live-ink viewport");
     DiaryPenScope pen;
-    if(!pen.selectBlack())return failure("pen-settings","Cannot select black medium Fineliner ink on this page");
+    if(!pen.selectBlack())return failure("pen-settings","Cannot select black Fineliner ink on this page");
     drawingInk=true;
     struct Reset {~Reset(){syntheticInkUntil=QDateTime::currentMSecsSinceEpoch()+400;drawingInk=false;}} reset;
     QThread::msleep(200);

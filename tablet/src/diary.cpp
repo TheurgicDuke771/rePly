@@ -35,6 +35,7 @@
 #include "markdown.h"
 #include "freshness.h"
 #include "letterpaths.h"
+#include "inkpen.h"
 #include "inkpagination.h"
 #include "tutor.h"
 static bool diaryCancellationRequested();
