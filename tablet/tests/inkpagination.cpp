@@ -16,5 +16,14 @@ int main(){
  }
  assert(std::abs(length-3099)<0.001);assert(horizontals==1);
  QPolygonF reverse;reverse<<QPointF(10,2999)<<QPointF(10,0);auto clipped=diaryInkBand({reverse},1200,2400);assert(clipped.size()==1&&clipped[0].first().y()==2400&&clipped[0].last().y()==1200);
+ // Batches stay below drawLetterPaths' limits (3000 strokes, 150000 points) and keep stroke order.
+ std::vector<QPolygonF> many;for(int i=0;i<5374;++i){QPolygonF p;p<<QPointF(i,0)<<QPointF(i,1)<<QPointF(i,2);many.push_back(p);}
+ auto batches=diaryInkBatches(many);assert(batches.size()==3);size_t seen=0;
+ for(const auto &b:batches){assert(!b.empty()&&b.size()<=2000);for(const auto &p:b){assert(p.first().x()==double(seen));++seen;}}
+ assert(seen==many.size());
+ std::vector<QPolygonF> heavy;for(int i=0;i<3;++i)heavy.push_back(QPolygonF(60000));
+ auto byPoints=diaryInkBatches(heavy);assert(byPoints.size()==3);
+ auto huge=diaryInkBatches({QPolygonF(120000),QPolygonF(5)});assert(huge.size()==2&&huge[0].size()==1&&huge[1].size()==1);
+ assert(diaryInkBatches({}).empty());
  std::cout<<"Ink pagination tests passed\n";
 }

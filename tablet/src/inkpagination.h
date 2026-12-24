@@ -44,3 +44,17 @@ inline std::vector<QPolygonF> diaryInkBand(const std::vector<QPolygonF> &paths,d
         flush();
     }return out;
 }
+
+// drawLetterPaths refuses more than 3000 strokes or 150000 points in one call.
+// A small answer font fits several times that into one 1200 px section, so a
+// section is drawn in batches below both limits, in the original stroke order.
+inline std::vector<std::vector<QPolygonF>> diaryInkBatches(const std::vector<QPolygonF> &paths,
+                                                           size_t maxPaths=2000,size_t maxPoints=100000) {
+    std::vector<std::vector<QPolygonF>> out;size_t points=0;
+    for(const auto &path:paths) {
+        size_t n=size_t(path.size());
+        if(out.empty()||out.back().size()>=maxPaths||(!out.back().empty()&&points+n>maxPoints)){out.emplace_back();points=0;}
+        out.back().push_back(path);points+=n;
+    }
+    return out;
+}
