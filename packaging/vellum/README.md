@@ -38,6 +38,7 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r19 | **First CI build** (`.github/workflows/tablet-apk.yml`): same code as r18, built on GitHub and signed with the `reply-ci` key; installed with `install-reply.sh` from the GitHub release. |
 | r20 | **Fix:** long answers in a small answer font failed with "Answer has too many pen movements" before any ink was written. Each 1200 px ink section is now drawn in batches of at most 2000 strokes and 100000 points (`diaryInkBatches` in `inkpagination.h`), below `drawLetterPaths`' limits of 3000 and 150000, in the same stroke order. Measured with rePly's renderer: a one-page answer at 8 pt has up to 5374 strokes in one section. |
 | r21 | **Pen width:** new `config.json` key `ink_thickness` (1 thin, 2 medium, 3 thick Fineliner; default 2, unchanged) for written answers; the Paper Pro stores hand-written thin Fineliner ink as thickness 1.0. The chosen width is logged (`[reply] Ink pen: ...`). **Dots:** list bullets are drawn by rePly at a size that follows the body font (Qt's disc was about 3 px at small fonts and thinned to an inkless 0.4 px move); tiny full stops and i-dots that thinning erased completely get a pixel back; and a compact filled mark that thins to a speck is written as a small filled spiral of its own size. |
+| r22 | **Answer font: Kalam Light** (Indian Type Foundry, SIL OFL 1.1) instead of Caveat, at about 12 pt on the Paper Pro (38 px body; headings scale from it) and with no bold anywhere: headings and `**bold**` use the same light weight, because a synthesized bold fills small letters before they are thinned to pen lines. The unmodified font and its licence are downloaded at build time from google/fonts at a pinned commit (`_fonts_commit`, checked by `sha512sums`) and installed as `/home/root/.config/reply/Kalam-Light.ttf` and `/home/root/.vellum/share/licenses/reply/Kalam-OFL.txt`; Caveat is no longer installed. `ink_thickness` now defaults to 1 (thin Fineliner); set 2 for the earlier medium pen. |
 
 ## Building and releasing (GitHub Actions)
 
@@ -106,7 +107,7 @@ Ink is written by replaying pen events. Optional keys in `/home/root/.config/rep
 | `ink_step_px` | 1-8 | 2 | Maximum pixels between pen reports |
 | `ink_step_us` | 0-5000 | 1000 | Pause after each report (microseconds) |
 | `ink_stroke_us` | 0-20000 | 8000 | Pause after each stroke (microseconds) |
-| `ink_thickness` | 1-3 | 2 | Fineliner width: 1 thin, 2 medium, 3 thick |
+| `ink_thickness` | 1-3 | 1 | Fineliner width: 1 thin, 2 medium, 3 thick |
 
 On a Paper Pro, `6 / 300 / 1500` wrote cleanly and was 35-55% faster. If strokes look ragged, go back one step.
 

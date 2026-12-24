@@ -47,12 +47,16 @@ inline QString diaryBlankChecklistMarkdown(const QString &text) {
     return lines.join('\n');
 }
 struct DiaryMarkdownImage { QImage image; QString html; };
+// Body text height in pixels; headings scale from it.
+constexpr int diaryBodyPx=38;
 inline DiaryMarkdownImage renderDiaryMarkdown(const QString &text, const QString &family,
                                               int width, const QString &footer=QString(), const QStringList &sourceUrls={}, int cellLines=1) {
     if(text.size()>64000 || width<300 || width>1600 || cellLines<1 || cellLines>10)
         throw std::runtime_error("Markdown answer exceeds size limit");
     DiaryMarkdownDocument doc;
-    QFont body(family); body.setPixelSize(60); body.setWeight(QFont::Medium); body.setWordSpacing(3);
+    // Kalam Light at about 12 pt on the Paper Pro (229 ppi). No bold anywhere: the answer
+    // font ships one weight, and a synthesized bold fills small letters before thinning.
+    QFont body(family); body.setPixelSize(diaryBodyPx); body.setWeight(QFont::Light); body.setWordSpacing(3);
     doc.setDefaultFont(body); doc.setDocumentMargin(16); doc.setIndentWidth(60);
     QTextOption option; option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     doc.setDefaultTextOption(option);
@@ -83,10 +87,11 @@ inline DiaryMarkdownImage renderDiaryMarkdown(const QString &text, const QString
         if(table||code){format.setFontFamilies({code?"DejaVu Sans Mono":"DejaVu Sans"});format.setProperty(QTextFormat::FontPixelSize,34);}
         if(code){format.setBackground(QColor(235,235,235));}
         int level=bf.headingLevel();
-        if(level){format.setProperty(QTextFormat::FontPixelSize, qMax(60,84-level*4));format.setFontWeight(QFont::Bold);}
+        if(level){format.setProperty(QTextFormat::FontPixelSize, qMax(diaryBodyPx,int(std::lround((84-level*4)*diaryBodyPx/60.0))));format.setFontWeight(QFont::Light);}
         c.mergeCharFormat(format);
         for(auto it=b.begin();!it.atEnd();++it) {
             auto f=it.fragment();auto cf=f.charFormat();QTextCharFormat change;
+            if(cf.hasProperty(QTextFormat::FontWeight)&&cf.fontWeight()>QFont::Light&&!cf.fontFixedPitch())change.setFontWeight(QFont::Light);
             if(cf.fontFixedPitch()){change.setFontFamilies({"DejaVu Sans Mono"});change.setProperty(QTextFormat::FontPixelSize,34);change.setBackground(QColor(235,235,235));}
             if(cf.isAnchor()) {
                 QString scheme=QUrl(cf.anchorHref()).scheme().toLower();

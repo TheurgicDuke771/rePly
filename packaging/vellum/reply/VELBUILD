@@ -1,7 +1,7 @@
 maintainer="Local Build <local@example.com>"
 pkgname=reply
 pkgver=0.1.0_beta1
-pkgrel=21
+pkgrel=22
 upstream_author="vudh-dev"
 category="apps"
 pkgdesc="Handwrite a question, tap the toolbar wand, and OpenAI or Claude answers in editable ink"
@@ -27,6 +27,8 @@ depends="
 _commit="4851e8d6c9e400957f3afa94070a2d000783971e"
 _xovi_commit="2b99649f5e4fd6288be7792a8570bd16418adb70"
 _sdk_ver="3.28.0.172"
+# Answer font: Kalam Light (Indian Type Foundry, SIL OFL 1.1), unmodified, pinned in google/fonts.
+_fonts_commit="fe561d9c7f9c635d086bd13ac9ee6557e3375cca"
 _sdk="remarkable-production-image-5.8.203-ferrari-public-x86_64-toolchain.sh"
 readmeurl="https://raw.githubusercontent.com/$upstream_author/rePly/$_commit/README.md"
 source="
@@ -35,6 +37,8 @@ xovi-$_xovi_commit.tar.gz::https://github.com/asivery/xovi/archive/$_xovi_commit
 $_sdk::https://storage.googleapis.com/remarkable-codex-toolchain/$_sdk_ver/$_sdk
 claude-tools.patch
 reply-config
+Kalam-Light.ttf::https://raw.githubusercontent.com/google/fonts/$_fonts_commit/ofl/kalam/Kalam-Light.ttf
+Kalam-OFL.txt::https://raw.githubusercontent.com/google/fonts/$_fonts_commit/ofl/kalam/OFL.txt
 "
 options="!check !fhs !strip"
 # default_prepare applies claude-tools.patch (-p1) inside builddir.
@@ -68,9 +72,9 @@ package() {
 	install -Dm755 "$srcdir"/reply-config \
 		"$pkgdir"/home/root/.vellum/bin/reply-config
 	install -Dm644 -t "$pkgdir"/home/root/.config/reply \
-		fonts/Caveat.ttf fonts/DejaVuSansMono.ttf \
+		"$srcdir"/Kalam-Light.ttf fonts/DejaVuSansMono.ttf \
 		icons/remember.svg icons/wand.svg
-	install -Dm644 fonts/OFL.txt "$pkgdir"/home/root/.vellum/share/licenses/reply/Caveat-OFL.txt
+	install -Dm644 "$srcdir"/Kalam-OFL.txt "$pkgdir"/home/root/.vellum/share/licenses/reply/Kalam-OFL.txt
 	install -Dm644 fonts/DejaVu-LICENSE.txt "$pkgdir"/home/root/.vellum/share/licenses/reply/DejaVu-LICENSE.txt
 }
 
@@ -118,4 +122,8 @@ remarkable-production-image-5.8.203-ferrari-public-x86_64-toolchain.sh
 a678cbd3d724555d2ef7717c991694d0a1e9f017d05579be34550395e9b1a0521a860af8691720439361b97100ba1a035807b50b2c72942b4c7a7e131bb657aa
 claude-tools.patch
 1bbc4815e1c8c44246a66d91ab8bab1d2b530c220f01e37ff6cc848c9d783c332355d7bf5612d0b0a1e20ccf7ce492ec28b7f050175edaf2726acba474d4c6f0
-reply-config'
+reply-config
+f1f46e93961c47dbc9db4d2e1c16b31e0cac66a0af26464560fae061f4a5c1b074104e11998060d70a773fb3923073ffdf08ee1182bea48a0638252a9a2574ec
+Kalam-Light.ttf
+eae53aa2ac365f68cf77751d2ceca71b7ac78d48bd606a987754742926caeafb811e9bc1b9c69183a83f971a7c9cc388c56195392a87486aa167186e691f1eab
+Kalam-OFL.txt'

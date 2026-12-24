@@ -51,6 +51,8 @@ QString message = "ChatGPT";
 QPointer<QObject> originController, originView;
 QString originPage;
 const QString base = "/home/root/.config/reply";
+// Answer handwriting: Kalam Light (SIL OFL 1.1), installed beside the config.
+const QString answerFont = base + "/Kalam-Light.ttf";
 void state(const QString &text) { QMutexLocker lock(&stateMutex); message = text; }
 void require(bool valid, const char *why) { if (!valid) throw std::runtime_error(why); }
 
@@ -205,7 +207,7 @@ void work() {
         auto renderText=[&](const QString &part) {
             DiaryMarkdownImage rendered;QString error;
             runOnGuiSync([&]{try {
-                static int font=QFontDatabase::addApplicationFont(base+"/Caveat.ttf");
+                static int font=QFontDatabase::addApplicationFont(answerFont);
                 static int mono=QFontDatabase::addApplicationFont(base+"/DejaVuSansMono.ttf");
                 require(font>=0&&mono>=0,"Answer fonts missing");
                 rendered=renderDiaryMarkdown(part,QFontDatabase::applicationFontFamilies(font).first(),width);
@@ -294,10 +296,10 @@ void work() {
                 catch(const std::exception &error){renderError=QString::fromUtf8(error.what());}
                 return;
             }
-            static int fontId=QFontDatabase::addApplicationFont(base+"/Caveat.ttf");
+            static int fontId=QFontDatabase::addApplicationFont(answerFont);
             static int monoId=QFontDatabase::addApplicationFont(base+"/DejaVuSansMono.ttf");
             if(monoId<0) {renderError="Code font missing; reinstall Ink Diary";return;}
-            if(fontId<0) {renderError="Caveat font missing";return;}
+            if(fontId<0) {renderError="Answer font missing";return;}
             try {
                 auto rendered=renderDiaryMarkdown(text,QFontDatabase::applicationFontFamilies(fontId).first(),width,
                     QString(),QStringList(),resultAnswer.cellLines);
@@ -667,7 +669,7 @@ extern "C" char *diary_probe(const char *arg) {
         std::thread([]{try {
             drawingInk=true;
             require(diaryContinueOnNewPage(220),"Native new-page test failed");
-            QImage ink;runOnGuiSync([&]{int id=QFontDatabase::addApplicationFont(base+"/Caveat.ttf");ink=renderDiaryMarkdown("Continued on a new page.",QFontDatabase::applicationFontFamilies(id).first(),1200).image;});
+            QImage ink;runOnGuiSync([&]{int id=QFontDatabase::addApplicationFont(answerFont);ink=renderDiaryMarkdown("Continued on a new page.",QFontDatabase::applicationFontFamilies(id).first(),1200).image;});
             auto r=writeLiveInk(ink,QPointF(174,220),diaryCanvasSize());
             require(r.value("ok").toBool(),"New-page ink failed");state("New-page test passed");
         }catch(const std::exception &e){state(QString::fromUtf8(e.what()));}
@@ -718,7 +720,7 @@ extern "C" char *diary_probe(const char *arg) {
                 QTemporaryDir temp;auto screenshot=capture(temp.path()+"/blank.png");
                 require(screenshot.size()==diaryCanvasSize(),"Portrait required");
                 int top=qMax(250,lastInkRow(diaryWithoutSpecks(screenshot.copy(diaryCaptureArea())))+45);
-                QImage ink;runOnGuiSync([&]{int id=QFontDatabase::addApplicationFont(base+"/Caveat.ttf");
+                QImage ink;runOnGuiSync([&]{int id=QFontDatabase::addApplicationFont(answerFont);
                     ink=renderDiaryMarkdown("Alexander Graham Bell.\n\nThe answer is 42.",QFontDatabase::applicationFontFamilies(id).first(),900).image;});
                 require(top+ink.height()<1930,"Scroll to empty space or open a blank page for the Fineliner sample");
                 state("Writing medium Fineliner sample...");auto result=writeLiveInk(ink,QPointF(250,top),screenshot.size());
@@ -751,7 +753,7 @@ extern "C" char *diary_probe(const char *arg) {
         QJsonObject check;
         runOnGuiSync([&] {
             try {
-                int id=QFontDatabase::addApplicationFont(base+"/Caveat.ttf");
+                int id=QFontDatabase::addApplicationFont(answerFont);
                 QString text;for(int i=0;i<10;++i)text+="- [ ]\n";
                 auto rendered=renderDiaryMarkdown(text,QFontDatabase::applicationFontFamilies(id).first(),1174);
                 check.insert("checkboxes",rendered.html.count("class=\"unchecked\""));
