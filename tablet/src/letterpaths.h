@@ -21,6 +21,24 @@ inline std::vector<QPolygonF> letterPaths(const QImage &source) {
         for(int x=0;x<image.width();++x)
             ink[(y+1)*w+x+1]=qGray(image.pixel(x,y))<170;
     const int offsets[]={-w,-w+1,1,w+1,w,w-1,-1,-w-1};
+    // The mark before thinning, so a small filled dot can be redrawn at its own size.
+    // Returns the radius of a compact filled blob (bullet, full stop, i-dot) whose
+    // whole thinned skeleton lies inside `core`, else 0 (letters, rings, spurs).
+    const std::vector<unsigned char> mask=ink;
+    auto dotRadius=[&](int start,const QRectF &core) {
+        if(start<0||start>=w*h||!mask[start])return 0.0;
+        std::vector<int> stack{start};QSet<int> seen{start};int area=0,left=w,right=0,top=h,bottom=0;
+        while(!stack.empty()) {
+            int i=stack.back();stack.pop_back();++area;
+            left=std::min(left,i%w);right=std::max(right,i%w);top=std::min(top,i/w);bottom=std::max(bottom,i/w);
+            if(area>600)return 0.0;
+            if(ink[i]&&!core.adjusted(-1,-1,1,1).contains(QPointF(i%w-1,i/w-1)))return 0.0;
+            for(int k=0;k<8;++k){int j=i+offsets[k];if(j>=0&&j<w*h&&mask[j]&&!seen.contains(j)){seen.insert(j);stack.push_back(j);}}
+        }
+        const int bw=right-left+1,bh=bottom-top+1;
+        if(std::max(bw,bh)>24||std::max(bw,bh)>2*std::min(bw,bh)||area<0.6*bw*bh)return 0.0;
+        return std::sqrt(double(area)/3.14159265358979);
+    };
     bool changed=true;
     while(changed) {
         changed=false;
@@ -39,6 +57,22 @@ inline std::vector<QPolygonF> letterPaths(const QImage &source) {
             }
             for(int i:remove)ink[i]=0;
             changed=changed || !remove.empty();
+        }
+    }
+    // Thinning can erase a tiny blob (a 2x2 full stop or i-dot) completely. Put one
+    // pixel back at the centre of every mark that has no skeleton left.
+    {
+        std::vector<unsigned char> done(w*h,0);std::vector<int> stack,mark;
+        for(int s=0;s<w*h;++s)if(mask[s]&&!done[s]) {
+            stack.assign(1,s);done[s]=1;mark.clear();bool kept=false;
+            while(!stack.empty()) {
+                int i=stack.back();stack.pop_back();mark.push_back(i);kept=kept||ink[i];
+                for(int k=0;k<8;++k){int j=i+offsets[k];if(j>=0&&j<w*h&&mask[j]&&!done[j]){done[j]=1;stack.push_back(j);}}
+            }
+            if(kept)continue;
+            double x=0,y=0;for(int i:mark){x+=i%w;y+=i/w;}
+            int centre=int(std::lround(y/mark.size()))*w+int(std::lround(x/mark.size()));
+            ink[mask[centre]?centre:mark.front()]=1;
         }
     }
     auto neighbors=[&](int i) {
@@ -76,6 +110,19 @@ inline std::vector<QPolygonF> letterPaths(const QImage &source) {
     }
     for(int i=w+1;i<w*(h-1)-1;++i)if(ink[i])
         for(int j:neighbors(i))if(!visited.contains(edge(i,j)))trace(i,j);
+    // A filled mark (list bullet, round full stop) thins to a lone pixel or a
+    // one-pixel stub. So small a move leaves no ink on the Paper Pro, so a compact
+    // filled mark of radius 1 px or more is drawn as a filled spiral of its size.
+    for(auto &path:paths) {
+        const QRectF box=path.boundingRect();
+        if(box.width()>1.5||box.height()>1.5)continue;
+        const QPointF first=path.first();
+        const double r=dotRadius((int(std::lround(first.y()))+1)*w+int(std::lround(first.x()))+1,box);
+        if(r<1.0)continue;
+        const QPointF c=box.center();const double outer=std::max(0.75,r-0.5);QPolygonF spiral;
+        for(int k=0;k<=24;++k){double t=k/24.,a=t*4*3.14159265358979;spiral<<c+QPointF(std::cos(a),std::sin(a))*outer*(1-t);}
+        path=spiral;
+    }
     // Remove one-pixel staircase noise without moving open stroke endpoints.
     for(auto &path:paths)if(path.size()>3) {
         QPolygonF original=path;

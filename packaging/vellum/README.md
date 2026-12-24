@@ -37,6 +37,7 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r18 | **Fix:** notes from a one-page request always belong to the page sent. Before, the model's own page number was used: notes with an out-of-range number were dropped (placeholders for pages with writing, 9 of 25 on device), and a second note for a page replaced the first. Several notes for one page are now joined. Skipped notes and replies with no usable note are logged (`[reply] Note skipped ...`, `[reply] No usable note ...`). On device: 25 of 25 pages noted on the first pass. |
 | r19 | **First CI build** (`.github/workflows/tablet-apk.yml`): same code as r18, built on GitHub and signed with the `reply-ci` key; installed with `install-reply.sh` from the GitHub release. |
 | r20 | **Fix:** long answers in a small answer font failed with "Answer has too many pen movements" before any ink was written. Each 1200 px ink section is now drawn in batches of at most 2000 strokes and 100000 points (`diaryInkBatches` in `inkpagination.h`), below `drawLetterPaths`' limits of 3000 and 150000, in the same stroke order. Measured with rePly's renderer: a one-page answer at 8 pt has up to 5374 strokes in one section. |
+| r21 | **Pen width:** new `config.json` key `ink_thickness` (1 thin, 2 medium, 3 thick Fineliner; default 2, unchanged) for written answers; the Paper Pro stores hand-written thin Fineliner ink as thickness 1.0. The chosen width is logged (`[reply] Ink pen: ...`). **Dots:** list bullets are drawn by rePly at a size that follows the body font (Qt's disc was about 3 px at small fonts and thinned to an inkless 0.4 px move); tiny full stops and i-dots that thinning erased completely get a pixel back; and a compact filled mark that thins to a speck is written as a small filled spiral of its own size. |
 
 ## Building and releasing (GitHub Actions)
 
@@ -96,15 +97,16 @@ ssh root@<tablet-ip> 'reply-config --provider anthropic --key-stdin' < /path/to/
 
 Defaults are provider Claude, `claude-haiku-5-5` and effort `medium`. Run `reply-config --model claude-sonnet-5-5` for a stronger (and roughly 20x pricier) model. `reply-config --effort low` is noticeably faster (about 1.5 to 2 s less on a question, and pictures take roughly half as long) at some cost on hard maths. Other options: `--show` (the key is masked), `--model`, `--timezone`, `--remove`.
 
-### Pen speed (optional)
+### Pen speed and width (optional)
 
-Ink is written by replaying pen events. Three optional keys in `/home/root/.config/reply/config.json` tune the speed (no restart; delete them for the defaults):
+Ink is written by replaying pen events. Optional keys in `/home/root/.config/reply/config.json` tune the speed and pen width (no restart; delete them for the defaults):
 
 | Key | Range | Default | Meaning |
 | --- | --- | --- | --- |
 | `ink_step_px` | 1-8 | 2 | Maximum pixels between pen reports |
 | `ink_step_us` | 0-5000 | 1000 | Pause after each report (microseconds) |
 | `ink_stroke_us` | 0-20000 | 8000 | Pause after each stroke (microseconds) |
+| `ink_thickness` | 1-3 | 2 | Fineliner width: 1 thin, 2 medium, 3 thick |
 
 On a Paper Pro, `6 / 300 / 1500` wrote cleanly and was 35-55% faster. If strokes look ragged, go back one step.
 
