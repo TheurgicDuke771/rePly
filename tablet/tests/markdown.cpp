@@ -62,6 +62,10 @@ for x in range(3):
  }
  for(const QString &literal:QStringList{"```markdown\n- [ ]\n☐\n```","~~~\n- [ ]\n~~~","    - [ ]","- [ ] Existing label","☐ ☐ ☐"})assert(diaryBlankChecklistMarkdown(literal)==literal);
  bool rejected=false;try{renderDiaryMarkdown(QString(16001,'x'),family,1174);}catch(...){rejected=true;}assert(rejected);
+ // Answers use one light weight at diaryBodyPx: no bold headings or **bold** spans.
+ {auto plain=renderDiaryMarkdown("## Heading\n\nSome **strong** and *soft* text.",family,1174);
+  assert(!plain.html.contains("font-weight:700")&&!plain.html.contains("font-weight:600"));
+  assert(plain.html.contains(QString("font-size:%1px").arg(diaryBodyPx)));}
  // List bullets are drawn at a writable size: each traces to a dot of radius >= 3 px.
  {auto list=renderDiaryMarkdown("- one\n- two\n  - nested",family,1174);int dots=0;
   for(const auto &path:letterPaths(list.image)){auto box=path.boundingRect();if(box.width()>=3&&box.width()<=16&&box.height()>=3&&box.height()<=16&&box.right()<70)++dots;}
