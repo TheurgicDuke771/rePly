@@ -145,8 +145,10 @@ QJsonObject writeLiveInk(const QImage &image,const QPointF &offset,const QSize &
         }
         QPointF position=offset-QPointF(0,inkScrollPixels);
         if(position.y()+top<80 || position.y()+bottom>=1930)return failure("scroll","Unable to fit this ink section safely");
-        auto result=drawLetterPaths(section,position,canvas);
-        if(!result.value("ok").toBool())return result;
+        for(const auto &batch:diaryInkBatches(section)) {
+            auto result=drawLetterPaths(batch,position,canvas);
+            if(!result.value("ok").toBool())return result;
+        }
     }
     return QJsonObject{{"ok",true}};
 }

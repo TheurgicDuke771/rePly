@@ -36,6 +36,7 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r17 | One page per model request (a page's parts could produce a second "Blank page." entry that replaced the real note). |
 | r18 | **Fix:** notes from a one-page request always belong to the page sent. Before, the model's own page number was used: notes with an out-of-range number were dropped (placeholders for pages with writing, 9 of 25 on device), and a second note for a page replaced the first. Several notes for one page are now joined. Skipped notes and replies with no usable note are logged (`[reply] Note skipped ...`, `[reply] No usable note ...`). On device: 25 of 25 pages noted on the first pass. |
 | r19 | **First CI build** (`.github/workflows/tablet-apk.yml`): same code as r18, built on GitHub and signed with the `reply-ci` key; installed with `install-reply.sh` from the GitHub release. |
+| r20 | **Fix:** long answers in a small answer font failed with "Answer has too many pen movements" before any ink was written. Each 1200 px ink section is now drawn in batches of at most 2000 strokes and 100000 points (`diaryInkBatches` in `inkpagination.h`), below `drawLetterPaths`' limits of 3000 and 150000, in the same stroke order. Measured with rePly's renderer: a one-page answer at 8 pt has up to 5374 strokes in one section. |
 
 ## Building and releasing (GitHub Actions)
 
