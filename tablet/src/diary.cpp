@@ -126,17 +126,24 @@ QImage questionPixels(const QImage &screen) {
     });return image;
 }
 
-QString answer(const QImage &image, const QJsonObject &config, int /*lines*/, DiaryTutorSession &tutor, const std::function<void(const QString&)> &delta={}) {
+QJsonObject pageImage(const QImage &image) {
+    QByteArray png;QBuffer buffer(&png);buffer.open(QIODevice::WriteOnly);image.save(&buffer,"PNG");
+    return {{"type","input_image"},{"detail","high"},{"image_url","data:image/png;base64,"+QString::fromLatin1(png.toBase64())}};
+}
+void logContext(const char *step,const DiaryTutorSession &tutor) {
+    if(!tutor.enabled)replyInfo("[reply] Context for %s: memory is off",step);
+    else replyInfo("[reply] Context for %s: %d exchanges, notes on %d pages%s",step,tutor.exchangesKept(),tutor.notePages,tutor.persona?", background":"");
+}
+
+QString answer(const QJsonObject &page, const QJsonObject &config, DiaryTutorSession &tutor, const std::function<void(const QString&)> &delta={}) {
     QString key = config.value("api_key").toString().trimmed();
     QString model = config.value("model").toString().trimmed();
     require(!key.isEmpty() && !model.isEmpty(), "Set api_key and model in config.json");
-    QByteArray png;
-    QBuffer buffer(&png); buffer.open(QIODevice::WriteOnly); image.save(&buffer,"PNG");
-    QString prompt = QString(R"PROMPT(Read the latest unanswered handwritten question. Ignore prior answered questions and the trailing zigzag send gesture. Ask briefly if handwriting is unclear. Reply in the question's language, directly, without repeating the question, introductions, filler or follow-up offers.
+    QString prompt = QString(R"PROMPT(Read the latest unanswered handwritten question. Ignore prior answered questions and the trailing zigzag send gesture. If several questions are still unanswered, transcribe all of them in command and answer every one, in order; if any of them needs kind=search, use it for all and put every question in text. Ask briefly if handwriting is unclear. Reply in the question's language, directly, without repeating the question, introductions, filler or follow-up offers.
 Match length to the task: for a simple who/what/where/when factual lookup, return only the requested name, entity, place, date or value, not a sentence restating the question. For example, "Who invented the telephone?" -> "Alexander Graham Bell."; "Capital of France?" -> "Paris."; "3+3?" -> "6". Do not add titles, biographies, background, or an as-of date unless requested or necessary to resolve ambiguity. Definitions may use one concise sentence. Give brief results for trivial arithmetic; complete worked solutions for maths/physics/engineering, including necessary assumptions, method, steps, units and final result. Explain important steps. Do not shorten a solution to fit the screen. Respect requests for only the final answer. Use plain maths, not LaTeX.
 For ordinary prose and worked solutions prefer plain paragraphs separated by blank lines, each containing a complete thought or step, so the tablet can start writing before you finish. Use GitHub Markdown when formatting is actually needed. No HTML or external image links. Tables at most five columns. Code fences only for programming code or explicitly requested raw Markdown, never around an entire answer or table.
 Return the schema. command transcribes the latest question with context needed for follow-ups. kind=text for ordinary answers, text contains the answer. Empty unused text/expression; default xmin=-5,xmax=5, template={title:"",count:0,labels:[],columns:[],rows:[],cell_lines:1}, calendar={year:2000,month:1,week_start:7}.
-kind=search for explicit search/look-up/online verification/source requests OR changing/current facts (news, weather, prices, schedules, officeholders, recent events). text is the standalone contextual query, not an answer. Never answer current facts from training data. Resolve relative dates using the supplied clock; ask if necessary location/date is missing. Timeless questions and fiction need no search.
+kind=search for explicit search/look-up/online verification/source requests OR changing/current facts (news, weather, prices, schedules, officeholders, recent events). text is the standalone contextual query, not an answer. Never answer current facts from training data. Resolve relative dates using the supplied clock; ask if necessary location/date is missing. Timeless questions and fiction need no search. Words like currently, latest or this week about the learner's own work, notes or plans need no search either: answer from the conversation and page notes.
 kind=image only for explicit picture/comic/manga generation; text is a faithful detailed standalone image prompt including requested panels, characters and dialogue. Questions about pictures use text. Do not invent unreadable details.
 kind=plot only when latest request starts with 'plot' and specifies one real y=f(x). expression uses x, decimal numbers, pi,e,+,-,*,/,^,parentheses,sin,cos,tan,sqrt,abs,exp,ln,log; explicit multiplication, radians and natural log. Use requested xmin/xmax or -5/5. Clarify unsupported/unclear equations instead of changing them.
 kind=checklist or table for a requested single template: template.count is exact item/body-row count; labels exactly count entries or [] for blank checklist; columns contains headings, rows exactly count cell arrays or [] for blank body. cell_lines=1..10 controls cell height, not row count; default1. No Markdown in template cells. Defaults:10 checklist items,5 pros/cons rows. For task lists in ordinary Markdown use one '- [ ] label' per line; blank items '- [ ]' individually.
@@ -148,13 +155,12 @@ kind=venn: text serialized JSON {"sets":["A","B"],"regions":[{"mask":1,"text":"A
     QJsonObject payload{{"model",model},{"reasoning",QJsonObject{{"effort","low"}}},{"store",false},{"max_output_tokens",8192},{"instructions",prompt},
         {"input",QJsonArray{QJsonObject{{"role","user"},{"content",QJsonArray{
             QJsonObject{{"type","input_text"},{"text",clockContext+(tutor.persona ? "Read the latest handwritten contribution and continue this notebook conversation. It may be an answer, drawing, statement or question." : "Read the latest unanswered question on this notebook page.")}},
-            QJsonObject{{"type","input_image"},{"detail","high"},
-                {"image_url","data:image/png;base64," + QString::fromLatin1(png.toBase64())}}
+            page
         }}}}}};
     payload.insert("service_tier",config.value("service_tier").toString("default"));
     payload.insert("text",QJsonObject{{"format",diaryAnswerFormat()}});
     payload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
-    tutor.prepare(payload);
+    tutor.prepare(payload);logContext("the question",tutor);
     const QString provider=config.value("provider").toString("openai");
     if(provider=="anthropic")payload.insert("instructions",payload.value("instructions").toString()+"\nProvider note: with Claude, kind=image pictures are drawn as black-and-white SVG line art in a second step, so text must be the full standalone picture prompt. Also use kind=image when asked to draw a chart, graph or diagram that kind=plot, mermaid and venn cannot make (for example bar charts, pie charts, labelled sketches); the text then lists the exact data and axes. template.title is a short heading of at most six words; never explain or apologise in it. Re-derive every fact, number and range from your own knowledge instead of copying earlier answers in the conversation, because earlier answers may contain mistakes; when the learner points out a mistake, give the corrected content directly and never mention earlier versions, corrections or what was missing inside tables, cells or text. Ranges in a table must not overlap and must be consistent with each other. Web search (kind=search) and all other supported diagram kinds are available.");
     auto reply=diaryApiRequest(payload,key,diaryGuard,false,delta,provider);
@@ -250,8 +256,9 @@ void work() {
             writeChunk(prefix.mid(streamedText.size()).trimmed());streamedText=prefix;
         };
         DiaryAnswer resultAnswer;
+        const QJsonObject page=demo?QJsonObject{}:pageImage(question.copy(0,0,question.width(),qMin(question.height(),last+32)));
         if(demo) resultAnswer.text="This is a handwriting test. Live answers will work after you configure an OpenAI API key.";
-        else resultAnswer=decodeDiaryAnswer(answer(question.copy(0,0,question.width(),qMin(question.height(),last+32)),config,qMin(9,available/60),tutor,streamDelta));
+        else resultAnswer=decodeDiaryAnswer(answer(page,config,tutor,streamDelta));
         if(!demo)diaryRequireFreshSearch(resultAnswer);
         DiaryWebAnswer web;
         if(resultAnswer.search) {
@@ -259,7 +266,9 @@ void work() {
             auto searchPayload=diarySearchPayload(resultAnswer.text,config.value("model").toString(),config.value("timezone").toString("UTC"));
             searchPayload.insert("service_tier",config.value("service_tier").toString("default"));
             searchPayload.insert("reasoning",QJsonObject{{"effort",config.value("reasoning_effort").toString("medium")}});
-            if(tutor.persona)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n"+tutor.profile);
+            if(tutor.persona)searchPayload.insert("instructions",searchPayload.value("instructions").toString()+"\nFor this learner, use concise teaching steps, verify resource links before assigning them, and do not claim to have watched a video.\n");
+            tutor.prepareFollowUp(searchPayload,page,resultAnswer.command,"Search the web and write the full answer to it. Search request prepared from it:\n"+resultAnswer.text);
+            logContext("the web search",tutor);
             web=parseDiarySearch(diaryApiRequest(searchPayload,
                 config.value("api_key").toString(),diaryGuard,false,{},config.value("provider").toString("openai")));
             web.checkedAt=diaryLocalClock(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
@@ -287,7 +296,10 @@ void work() {
             if(provider=="anthropic") {
                 // Claude has no raster image model: it draws the picture as SVG line art.
                 state("Drawing picture...");
-                auto drawing=diaryApiRequest(diarySvgPayload(text,config),config.value("api_key").toString(),diaryGuard,false,{},provider,300000);
+                auto svgPayload=diarySvgPayload(text,config);
+                tutor.prepareFollowUp(svgPayload,page,resultAnswer.command,"Draw this picture for it, and reply with the SVG document only:\n"+text);
+                logContext("the picture",tutor);
+                auto drawing=diaryApiRequest(svgPayload,config.value("api_key").toString(),diaryGuard,false,{},provider,300000);
                 ink=diaryRenderSvg(diarySvgFromResponse(drawing),width);
             } else {
                 state("Generating grayscale image...");

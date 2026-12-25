@@ -132,7 +132,7 @@ Every notebook that you ask a question in gets its own folder; nothing needs map
 
 `agent.json` keys: `memory` (false turns memory off for this notebook), `recent_exchanges` (default 20, 1-100) and `memory_pages` (default 25, 1-100).
 
-**What the model remembers**, and is told in every request: the newest `recent_exchanges` question and answer pairs, plus the page notes for at most the last `memory_pages` pages. It is told that anything else is not remembered and that the notes may be out of date. A non-empty `context.md` also switches on the personal-assistant behaviour.
+**What the model remembers**, and is told in every request (answers, web searches and Claude pictures alike): the newest `recent_exchanges` question and answer pairs, plus the page notes for at most the last `memory_pages` pages. It is told that anything else is not remembered and that the notes may be out of date. A non-empty `context.md` also switches on the personal-assistant behaviour.
 
 **Page notes:** tap the **book** button (left of the wand). rePly reads the current page and the pages before it (backward only, up to `memory_pages`) from the notebook's stroke files, draws each page in full, sends one page at a time to Claude, and writes the notes. Your view never moves. It takes about two minutes for 25 pages and costs a few cents at Haiku prices; keep the tablet awake while it runs. Old notes for the notebook are replaced. Wait for "Notebook memory updated" before writing.
 

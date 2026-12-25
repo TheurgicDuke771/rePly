@@ -56,7 +56,7 @@ inline DiaryAnswer decodeDiaryAnswer(const QString &raw){
     }
     if(kind=="calendar") {result.calendar=true;result.cellLines=diaryTemplateCellLines(obj.value("template").toObject());result.text=diaryTemplateMarkdown("table",diaryCalendarTemplate(obj.value("calendar").toObject(),result.cellLines));return result;}
     if(kind=="checklist"||kind=="table") {result.text=diaryTemplateMarkdown(kind,obj.value("template").toObject());if(kind=="table")result.cellLines=diaryTemplateCellLines(obj.value("template").toObject());return result;}
-    if(kind=="search") {result.search=true;result.text=obj.value("text").toString().trimmed();if(result.text.isEmpty()||result.text.size()>2000)throw std::runtime_error("Could not read search question");return result;}
+    if(kind=="search") {result.search=true;result.text=obj.value("text").toString().trimmed();if(result.text.isEmpty()||result.text.size()>6000)throw std::runtime_error("Could not read search question");return result;}
     if(kind=="text") {result.text=obj.value("text").toString().trimmed();if(result.text.isEmpty())throw std::runtime_error("Empty answer");return result;}
     if(kind!="plot")throw std::runtime_error("Unknown answer format");
     // Require the recognized command as well as the classification.

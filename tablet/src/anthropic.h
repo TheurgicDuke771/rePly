@@ -63,10 +63,11 @@ inline QJsonObject tomClaudePayload(const QJsonObject &p) {
         if(!content.isEmpty())messages.append(QJsonObject{{"role",role},{"content",content}});
     }
     // Notebook-agent mode replays saved history with every request, and OpenAI's
-    // server-side compaction setting does not exist for Claude, so bound it here:
+    // server-side compaction setting does not exist for Claude, so bound it here
+    // (recent_exchanges allows 100 exchanges of two messages, plus the request itself):
     // keep the newest messages (the last one is the current request with the page
     // image) and make sure the conversation still starts with a user message.
-    constexpr int maxMessages=40;
+    constexpr int maxMessages=201;
     while(messages.size()>maxMessages)messages.removeFirst();
     while(messages.size()>1&&messages.first().toObject().value("role").toString()!="user")messages.removeFirst();
 
