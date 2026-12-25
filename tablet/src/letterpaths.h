@@ -175,3 +175,27 @@ inline std::vector<QPolygonF> letterPaths(const QImage &source) {
     });
     return paths;
 }
+
+// Traced paths have a point on every pixel, and each point costs a pen report and a
+// pause. Keep only the points needed to stay within `tolerance` px of the traced line
+// (Ramer-Douglas-Peucker). Small marks (dots, bullets) are left exactly as traced.
+inline QPolygonF diarySimplifyPath(const QPolygonF &path,double tolerance=0.35) {
+    const QRectF box=path.boundingRect();
+    if(path.size()<3||std::max(box.width(),box.height())<12)return path;
+    std::vector<char> keep(path.size(),0);keep.front()=keep.back()=1;
+    std::vector<std::pair<int,int>> spans{{0,int(path.size())-1}};
+    while(!spans.empty()) {
+        const auto [first,last]=spans.back();spans.pop_back();
+        const QPointF a=path[first],d=path[last]-a;const double length2=d.x()*d.x()+d.y()*d.y();
+        double farthest=tolerance;int at=-1;
+        for(int i=first+1;i<last;++i) {
+            const QPointF v=path[i]-a;
+            const double t=length2>0?std::clamp((v.x()*d.x()+v.y()*d.y())/length2,0.0,1.0):0;
+            const double distance=std::hypot(v.x()-t*d.x(),v.y()-t*d.y());
+            if(distance>farthest){farthest=distance;at=i;}
+        }
+        if(at>0){keep[at]=1;spans.push_back({first,at});spans.push_back({at,last});}
+    }
+    QPolygonF out;for(int i=0;i<path.size();++i)if(keep[i])out<<path[i];
+    return out;
+}

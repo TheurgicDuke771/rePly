@@ -1,5 +1,21 @@
 # Changelog
 
+Tablet package releases of this fork are named `<pkgver>-r<pkgrel>`. The 0.1.0_beta1 releases (r3 to r24) are described one by one in [packaging/vellum/README.md](packaging/vellum/README.md#version-history).
+
+## Tablet 0.1.0_beta2-r1 (2026-12-25)
+
+- **Faster writing:** a stroke is reduced to the points that define its shape (within 0.35 px) instead of one pen report per pixel, and the default pauses are shorter. The estimated writing time of a 4500-character answer drops from about 216 s to 58 s. New defaults: `ink_step_px` 4, `ink_step_us` 600, `ink_stroke_us` 1500; values set in `config.json` still apply.
+
+Main changes since the first beta, all released during 0.1.0_beta1:
+
+- Claude support: web search, streaming ink and pictures drawn as SVG.
+- Memory per notebook, built from the notebook's own stroke files with the book button.
+- Answers start only from the wand; automatic sending is gone.
+- Kalam Light answer font at about 12 pt, with a thin pen and adjustable width.
+- Long answers are written in sections, up to 32000 px (about 15 screens).
+- Log files kept on the tablet for `log_days` days, with the provider's explanation for failed requests.
+- Packages are built, signed and released by GitHub Actions.
+
 ## 0.1.0-beta.1
 
 Initial public edition: USB desktop setup, isolated tablet runtime, OpenAI and Claude adapters, zigzag trigger, live ink, tables/diagrams and page continuation. Removes the gesture animation and all private profiles. Includes firmware guards, pinned dependency downloads and return-to-previous-setup control. Cross-platform packages require platform beta testing.
