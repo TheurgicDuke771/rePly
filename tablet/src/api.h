@@ -77,7 +77,7 @@ inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key
                 auto error=parser->failed?parser->error:QJsonDocument::fromJson(*errorBody).object().value("error").toObject();
                 if(error.isEmpty())error=QJsonObject{{"type",code&&code!=200?"http":timeout->isActive()?"network":"timeout"},{"message",reply->errorString()}};
                 const QString id=QString::fromUtf8(reply->rawHeader(claude?"request-id":"x-request-id"));
-                replyWarning("%s",qUtf8Printable(diaryApiErrorLine(claude?"anthropic":"openai",model,code,error,id)));
+                replyError("%s",qUtf8Printable(diaryApiErrorLine(claude?"anthropic":"openai",model,code,error,id)));
             }
             if(job->error.isEmpty()) {
                 if(code!=200||reply->error()!=QNetworkReply::NoError)

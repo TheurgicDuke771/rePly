@@ -2,6 +2,10 @@
 
 Tablet package releases of this fork are named `<pkgver>-r<pkgrel>`. The 0.1.0_beta1 releases (r3 to r24) are described one by one in [packaging/vellum/README.md](packaging/vellum/README.md#version-history).
 
+## Tablet 0.1.0_beta2-r3 (2026-12-25)
+
+- **Failures are logged as `ERROR`:** API errors, failed requests, failed notebook memory and failed hardware or firmware checks were logged as `WARN`. `WARN` now marks details that do not end a request by themselves, and a request you cancel is logged as `INFO`.
+
 ## Tablet 0.1.0_beta2-r2 (2026-12-25)
 
 - **Smoother letters:** beta2-r1 reduced each stroke to a few points joined by straight lines, which gave round letters visible corners. Strokes are now smoothed and followed with evenly spaced points, including short pieces such as the tail of a "g". Dots and bullets are unchanged. The estimated writing time stays about the same as in beta2-r1. New default: `ink_step_px` 2 (was 4).

@@ -47,6 +47,8 @@ extern "C" char *diary_start(const char *);
 
 namespace {
 std::atomic<bool> busy{false}, cancelled{false};
+// `cancelled` also stops the work after a page change or a timeout; this one is set only by diary_cancel.
+std::atomic<bool> cancelledByUser{false};
 QMutex stateMutex;
 QString message = "ChatGPT";
 QPointer<QObject> originController, originView;
@@ -61,6 +63,11 @@ void require(bool valid, const char *why) { if (!valid) throw std::runtime_error
 // even while animation frames change or the overlay has already disappeared.
 QRect feedbackRect;
 void feedbackShow(bool,bool=false) {} // Public edition: no gesture animation.
+
+void logFailure(const char *what,const char *why) {
+    if(cancelledByUser)replyInfo("[reply] %s cancelled: %s",what,why);
+    else replyError("[reply] %s failed: %s",what,why);
+}
 
 #include "autosend.inc"
 #include "liveink.inc"
@@ -368,11 +375,11 @@ void work() {
         }
         completed=true;
         try {tutor.commit(resultAnswer.command,text,resultAnswer.image?"image":resultAnswer.search?"search":resultAnswer.plot?"plot":!resultAnswer.diagram.isEmpty()?"diagram":"text");}
-        catch(const std::exception &e){replyWarning("[reply] Tutor memory save failed: %s",e.what());state("Answer written; tutor memory could not be saved");throw;}
+        catch(const std::exception &e){replyError("[reply] Tutor memory save failed: %s",e.what());state("Answer written; tutor memory could not be saved");throw;}
         replyInfo("[reply] Finished at %lld ms",timing.elapsed());
         state(live ? "Answer written in black ink" : resultAnswer.image ? "Grayscale image added; scroll down if needed" : !resultAnswer.diagram.isEmpty() ? "Diagram added; scroll down if needed" : resultAnswer.plot ? "Plot added; scroll down if needed" : resultAnswer.search ? (web.sources.isEmpty() ? "Web answer added; source links unavailable" : "Web answer + sources added") : "Answer added; scroll down if needed");
 
-    } catch(const std::exception &error) { replyWarning("[reply] Request failed: %s",error.what()); state(continuedWriting ? "Writing continued; finish with a zigzag" : QString::fromUtf8(error.what())); }
+    } catch(const std::exception &error) { logFailure("Request",error.what()); state(continuedWriting ? "Writing continued; finish with a zigzag" : QString::fromUtf8(error.what())); }
     feedbackShow(false,completed);
     busy=false;
 }
@@ -399,7 +406,7 @@ extern "C" char *diary_start(const char *arg) {
     if(busy.exchange(true)) return response(QJsonObject{{"ok",false},{"message","Already busy"}});
     feedbackShow(false);
     if(!arg || QByteArray(arg)!="gesture")runOnGuiSync([]{feedbackRect={};});
-    cancelled=false;continuedWriting=false;
+    cancelled=false;cancelledByUser=false;continuedWriting=false;
     runOnGuiSync([]{inkViewportObject.clear();inkViewport.clear();inkScrollPixels=0;});
     bool valid=false;
     runOnGuiSync([&] {
@@ -530,14 +537,14 @@ static void rememberWork() {
         replyInfo("[reply] Notebook memory built: %d pages in %lld ms",written,timing.elapsed());
         state(QString("Notebook memory updated: %1 pages remembered").arg(written));
     } catch(const std::exception &error) {
-        replyWarning("[reply] Remember failed: %s",error.what());
+        logFailure("Remember",error.what());
         state(QString::fromUtf8(error.what()));
     }
     feedbackShow(false);busy=false;
 }
 extern "C" char *diary_remember(const char *) {
     if(busy.exchange(true))return response(QJsonObject{{"ok",false},{"message","Already busy"}});
-    cancelled=false;
+    cancelled=false;cancelledByUser=false;
     bool valid=false;
     runOnGuiSync([&]{auto context=findActivePage();originController=context.controller;originView=context.documentView;originPage=context.pageId;valid=originController&&originView&&!originPage.isEmpty();});
     if(!valid){busy=false;state("Open a notebook page first");return response(QJsonObject{{"ok",false}});}
@@ -545,7 +552,7 @@ extern "C" char *diary_remember(const char *) {
     std::thread(rememberWork).detach();
     return response(QJsonObject{{"ok",true}});
 }
-extern "C" char *diary_cancel(const char *) { ++gestureGeneration; cancelled=true; feedbackShow(false); return response(QJsonObject{{"ok",true}}); }
+extern "C" char *diary_cancel(const char *) { ++gestureGeneration; cancelledByUser=true; cancelled=true; feedbackShow(false); return response(QJsonObject{{"ok",true}}); }
 // Developer console for exploring the notebook view on a device. Active only with "debug": true in config.json.
 // Write commands to <config>/probe (separated by ';' or newlines); results go to /tmp/reply-probe.out.
 //   list view|doc|ctrl            properties and methods of that object
@@ -620,11 +627,11 @@ extern "C" char *diary_status(const char *) {
 extern "C" char _xovi_shouldLoad() {
     if (QSysInfo::currentCpuArchitecture() != "arm64") { qWarning() << "[reply] Unsupported CPU" << QSysInfo::currentCpuArchitecture(); return false; }
     QFile hardware("/sys/firmware/devicetree/base/model");
-    if (!hardware.open(QIODevice::ReadOnly) || !hardware.readAll().startsWith("reMarkable Ferrari")) { replyWarning("[reply] Hardware identity check failed"); return false; }
+    if (!hardware.open(QIODevice::ReadOnly) || !hardware.readAll().startsWith("reMarkable Ferrari")) { replyError("[reply] Hardware identity check failed"); return false; }
     QFile version("/etc/os-release");
-    if (!version.open(QIODevice::ReadOnly)) { replyWarning("[reply] Cannot read firmware identity"); return false; }
+    if (!version.open(QIODevice::ReadOnly)) { replyError("[reply] Cannot read firmware identity"); return false; }
     const auto firmwareLines=version.readAll().split('\n');
-    if (!firmwareLines.contains("IMG_VERSION=\"3.29.0.153\"") && !firmwareLines.contains("IMG_VERSION=\"3.29.1.0\"")) { replyWarning("[reply] Firmware identity check failed"); return false; }
+    if (!firmwareLines.contains("IMG_VERSION=\"3.29.0.153\"") && !firmwareLines.contains("IMG_VERSION=\"3.29.1.0\"")) { replyError("[reply] Firmware identity check failed"); return false; }
     const bool supported = dlsym(RTLD_DEFAULT,"_Z21qRegisterResourceDataiPKhS0_S0_")!=nullptr;
     replyInfo("[reply] Paper Pro runtime check: Qt resources %s", supported ? "available" : "unavailable");
     return supported;

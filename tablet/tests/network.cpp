@@ -36,8 +36,8 @@ int main(int argc,char **argv) {
             socket->write("HTTP/1.1 200 OK\r\nContent-Type: "+QByteArray(body.value("stream").toBool()?"text/event-stream":"application/json")+"\r\nContent-Length: "+QByteArray::number(data.size())+"\r\nConnection: keep-alive\r\n\r\n"+data);
         });
     });
-    static QStringList warnings;static QMutex warningsMutex;
-    qInstallMessageHandler([](QtMsgType type,const QMessageLogContext&,const QString &text){if(type==QtWarningMsg){QMutexLocker lock(&warningsMutex);warnings<<text;}});
+    static QStringList errors;static QMutex errorsMutex;
+    qInstallMessageHandler([](QtMsgType type,const QMessageLogContext&,const QString &text){if(type==QtCriticalMsg){QMutexLocker lock(&errorsMutex);errors<<text;}});
     std::thread worker([&]{
         auto valid=[] {return true;};
         assert(diaryApiRequest({},"test-only",valid).value("status")=="completed");
@@ -52,15 +52,15 @@ int main(int argc,char **argv) {
         DiaryEventStream broken;broken.anthropic=true;
         broken.feed("data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",[](const QString&){});
         assert(broken.failed && broken.error.value("type")=="overloaded_error");
-        {QMutexLocker lock(&warningsMutex);warnings.clear();}
+        {QMutexLocker lock(&errorsMutex);errors.clear();}
         failed=false;
         try{diaryApiRequest(QJsonObject{{"model","claude-test"},{"input","hi"},{"fail",true}},"test-only",valid);}catch(const std::exception &e){failed=QString(e.what()).contains("HTTP 400");}
         assert(failed);
-        {QMutexLocker lock(&warningsMutex);assert(warnings.filter("API error").size()==1);assert(warnings.filter("API error").first().contains("type=invalid_request_error")&&warnings.filter("API error").first().contains("bad model"));warnings.clear();}
+        {QMutexLocker lock(&errorsMutex);assert(errors.filter("API error").size()==1);assert(errors.filter("API error").first().contains("type=invalid_request_error")&&errors.filter("API error").first().contains("bad model"));errors.clear();}
         QElapsedTimer time;time.start();failed=false;
         try{diaryApiRequest(QJsonObject{{"hang",true}},"test-only",[&]{return time.elapsed()<100;});}catch(const std::exception&){failed=true;}
         assert(failed&&time.elapsed()<2000);
-        {QMutexLocker lock(&warningsMutex);assert(warnings.filter("API error").isEmpty());}
+        {QMutexLocker lock(&errorsMutex);assert(errors.filter("API error").isEmpty());}
         QMetaObject::invokeMethod(&app,&QCoreApplication::quit,Qt::QueuedConnection);
     });
     QTimer::singleShot(10000,&app,[]{std::abort();});app.exec();worker.join();

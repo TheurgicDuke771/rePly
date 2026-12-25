@@ -19,6 +19,10 @@
 // the journal as before. Logging never throws: a full disk must not stop an answer.
 constexpr qint64 diaryLogMaxBytes=5*1024*1024; // per day
 
+// Error: something the user asked for did not happen. Warning: a detail worth a look
+// that does not itself end the request. Info: normal progress, and what the user cancelled.
+enum class DiaryLogLevel { Info, Warning, Error };
+
 // Days to keep, today included, from config.json "log_days": default 7, 0 turns the files off.
 inline int diaryLogDays(const QJsonObject &config) {
     const double value=config.value("log_days").toDouble(7);
@@ -30,7 +34,7 @@ inline void diaryPruneLogs(const QString &dir,const QDate &today,int days) {
         if(date.isValid() && date<=today.addDays(-days))QFile::remove(dir+"/"+name);
     }
 }
-inline void diaryAppendLog(const QString &dir,const QDateTime &now,int days,bool warning,QString text) {
+inline void diaryAppendLog(const QString &dir,const QDateTime &now,int days,DiaryLogLevel level,QString text) {
     if(days<=0)return;
     const auto privateFile=QFileDevice::ReadOwner|QFileDevice::WriteOwner;
     if(!QDir().mkpath(dir))return;
@@ -45,13 +49,14 @@ inline void diaryAppendLog(const QString &dir,const QDateTime &now,int days,bool
     }
     text.replace('\n',' ').replace('\r',' ');
     // Fixed-offset form, so the time always carries its UTC offset (Z for UTC).
-    file.write((now.toOffsetFromUtc(now.offsetFromUtc()).toString(Qt::ISODate)+(warning?" WARN ":" INFO ")+text+"\n").toUtf8());
+    file.write((now.toOffsetFromUtc(now.offsetFromUtc()).toString(Qt::ISODate)+(level==DiaryLogLevel::Error?" ERROR ":level==DiaryLogLevel::Warning?" WARN ":" INFO ")+text+"\n").toUtf8());
     file.close();
     const QString link=dir+"/reply.log";
     if(QFileInfo(link).symLinkTarget()!=QFileInfo(path).absoluteFilePath()){QFile::remove(link);QFile::link(name,link);}
 }
-inline void diaryLog(bool warning,const QString &text) {
-    if(warning)qWarning("%s",qUtf8Printable(text));
+inline void diaryLog(DiaryLogLevel level,const QString &text) {
+    if(level==DiaryLogLevel::Error)qCritical("%s",qUtf8Printable(text));
+    else if(level==DiaryLogLevel::Warning)qWarning("%s",qUtf8Printable(text));
     else qInfo("%s",qUtf8Printable(text));
     static QMutex mutex;static QDate prunedOn;static int prunedDays=-1;
     QMutexLocker lock(&mutex);
@@ -63,10 +68,11 @@ inline void diaryLog(bool warning,const QString &text) {
     const auto now=QDateTime::currentDateTimeUtc().toTimeZone(zone.isValid()?zone:QTimeZone::utc());
     const QString dir="/home/root/.local/share/reply/logs";
     if(now.date()!=prunedOn || days!=prunedDays){diaryPruneLogs(dir,now.date(),days);prunedOn=now.date();prunedDays=days;}
-    diaryAppendLog(dir,now,days,warning,text);
+    diaryAppendLog(dir,now,days,level,text);
 }
-template<typename... Args> void replyInfo(const char *format,Args... args) { diaryLog(false,QString::asprintf(format,args...)); }
-template<typename... Args> void replyWarning(const char *format,Args... args) { diaryLog(true,QString::asprintf(format,args...)); }
+template<typename... Args> void replyInfo(const char *format,Args... args) { diaryLog(DiaryLogLevel::Info,QString::asprintf(format,args...)); }
+template<typename... Args> void replyWarning(const char *format,Args... args) { diaryLog(DiaryLogLevel::Warning,QString::asprintf(format,args...)); }
+template<typename... Args> void replyError(const char *format,Args... args) { diaryLog(DiaryLogLevel::Error,QString::asprintf(format,args...)); }
 
 // One line with what the provider said about a failed request. "error" is the
 // provider's error object, or empty when no HTTP answer arrived.
