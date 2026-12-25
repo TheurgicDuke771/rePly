@@ -70,7 +70,7 @@ Replace `<tablet-ip>` with the tablet's address; never write it into the repo. S
 - **Trust the CI key once** (compare with `packaging/vellum/reply-ci.rsa.pub` first): `wget -qO /home/root/.vellum/etc/apk/keys/reply-ci.rsa.pub https://github.com/TheurgicDuke771/rePly/raw/main/packaging/vellum/reply-ci.rsa.pub`
 - **Install or upgrade:** `wget -qO- https://github.com/TheurgicDuke771/rePly/releases/latest/download/install-reply.sh | sh`. It **restarts the reMarkable UI** (`/home/root/xovi/start`), so make sure nobody is writing on the tablet first; `-s -- --no-restart` defers it, `-s -- <tag>` picks a release.
 - First install also needs `reply-config` (provider, API key, model, effort) and `/home/root/xovi/rebuild_hashtable`. After a reboot run `/home/root/xovi/start`; after an OS update run `vellum reenable`.
-- **Logs:** `journalctl -u xochitl -f | grep '\[reply\]'` (drop the noisy `[xovi-content-inserter]` lines).
+- **Logs:** `tail -n 50 -F /home/root/.local/share/reply/logs/reply.log` (from r23; daily files, `log_days` in `config.json`, default 7). In code, log with `replyInfo`/`replyWarning` (`tablet/src/log.h`), not `qInfo`. Also in the journal: `journalctl -u xochitl -f | grep '\[reply\]'` (drop the noisy `[xovi-content-inserter]` lines).
 - **Files:** config `/home/root/.config/reply/config.json`; per-notebook memory notes `/home/root/.local/share/reply/notebooks/<notebook-id>/memories/page-NNNN_<pageid8>.md` (plain text, can be corrected in place without a rescan); answers `/home/root/.local/share/reply/answers/`; notebooks `/home/root/.local/share/remarkable/xochitl/<id>/<pageid>.rm` (read-only for us).
 - The tablet has BusyBox only: no `python3`, `head -n N` (not `head -N`), `wget` (HTTPS works), no `curl`.
 

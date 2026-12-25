@@ -44,7 +44,7 @@ bool diaryContinueOnNewPage(double nextInkY) {
             }
         });
         if(wrong){cancelled=true;return false;}
-        if(ready){feedbackShow(false);qInfo("[reply] Continued on new native notebook page");QThread::msleep(150);return diaryGuard();}
+        if(ready){feedbackShow(false);replyInfo("[reply] Continued on new native notebook page");QThread::msleep(150);return diaryGuard();}
         QThread::msleep(40);
     }
     cancelled=true;return false;
@@ -66,7 +66,7 @@ struct DiaryPenScope {
     }
     bool selectBlack() {
         bool ok=false;const double width=diaryInkThickness();
-        qInfo("[reply] Ink pen: black Fineliner, thickness %.1f",width);
+        replyInfo("[reply] Ink pen: black Fineliner, thickness %.1f",width);
         runOnGuiSync([&]{
             auto context=findActivePage();if(!context.controller)return;
             controller=context.controller;
@@ -141,7 +141,7 @@ QJsonObject writeLiveInk(const QImage &image,const QPointF &offset,const QSize &
                 }
                 return failure("scroll","Could not advance the page safely");
             }
-            qInfo("[reply] Auto-scroll displacement %.1f px",inkScrollPixels);
+            replyInfo("[reply] Auto-scroll displacement %.1f px",inkScrollPixels);
             QThread::msleep(120);
         }
         QPointF position=offset-QPointF(0,inkScrollPixels);

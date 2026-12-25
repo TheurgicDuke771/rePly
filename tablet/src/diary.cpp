@@ -24,6 +24,7 @@
 #include <QMetaProperty>
 #include <QTimer>
 #include "inserter.inc"
+#include "log.h"
 #include "layout.h"
 #include "response.h"
 #include "plot.h"
@@ -175,7 +176,7 @@ void work() {
         require(!inkViewport.isEmpty(),"Cannot establish page viewport");
         state("Reading page...");
         auto screen=capture(temp.path()+"/question.png");
-        qInfo("[reply] Capture ready at %lld ms",timing.elapsed());
+        replyInfo("[reply] Capture ready at %lld ms",timing.elapsed());
         require(screen.size()==diaryCanvasSize(),
                 "Paper Pro port requires portrait (1620 x 2160)");
         QSize canvas;
@@ -202,7 +203,7 @@ void work() {
                 throw std::runtime_error("Page changed while thinking; tap the wand again");
             }
             require(diaryGuard(),"Cancelled or page changed");pageChecked=true;
-            qInfo("[reply] Page checked at %lld ms",timing.elapsed());
+            replyInfo("[reply] Page checked at %lld ms",timing.elapsed());
         };
         auto renderText=[&](const QString &part) {
             DiaryMarkdownImage rendered;QString error;
@@ -219,7 +220,7 @@ void work() {
             if(part.trimmed().isEmpty())return;
             auto rendered=renderText(part);
             checkPage();require(diaryGuard(),"Cancelled or page changed");
-            qInfo("[reply] Streaming ink starts at %lld ms",timing.elapsed());
+            replyInfo("[reply] Streaming ink starts at %lld ms",timing.elapsed());
             state("Writing black ink... tap stop to cancel");
             auto result=writeLiveInk(rendered.image,QPointF(area.x(),top+streamHeight),screen.size());
             if(!result.value("ok").toBool())throw std::runtime_error(result.value("message").toString().toStdString());
@@ -255,7 +256,7 @@ void work() {
             web.checkedAt=diaryLocalClock(QDateTime::currentDateTimeUtc(),config.value("timezone").toString("UTC"));
             resultAnswer.text=web.text;
         }
-        qInfo("[reply] Answer ready at %lld ms",timing.elapsed());
+        replyInfo("[reply] Answer ready at %lld ms",timing.elapsed());
         QString text=resultAnswer.text;
         // Keep citation metadata in the saved HTML, not in the handwritten answer.
         if(resultAnswer.search) {
@@ -307,7 +308,7 @@ void work() {
             } catch(const std::exception &error) {renderError=QString::fromUtf8(error.what());}
         });
         if(!renderError.isEmpty()) throw std::runtime_error(renderError.toStdString());
-        qInfo("[reply] Layout ready at %lld ms",timing.elapsed());
+        replyInfo("[reply] Layout ready at %lld ms",timing.elapsed());
         checkPage();
         require(diaryGuard(), "Cancelled or page changed");
         const QString answerDir="/home/root/.local/share/reply/answers";
@@ -336,7 +337,7 @@ void work() {
         bool live=!resultAnswer.image && resultAnswer.diagram.isEmpty() && !resultAnswer.plot;
         if(streamed) result=QJsonObject{{"ok",true}};
         else if(live) {
-            qInfo("[reply] Writing starts at %lld ms",timing.elapsed());
+            replyInfo("[reply] Writing starts at %lld ms",timing.elapsed());
             state("Writing black ink... tap stop to cancel");
             result=writeLiveInk(ink,QPointF(area.x(),top),screen.size());
         } else {
@@ -352,11 +353,11 @@ void work() {
         }
         completed=true;
         try {tutor.commit(resultAnswer.command,text,resultAnswer.image?"image":resultAnswer.search?"search":resultAnswer.plot?"plot":!resultAnswer.diagram.isEmpty()?"diagram":"text");}
-        catch(const std::exception &e){qWarning("[reply] Tutor memory save failed: %s",e.what());state("Answer written; tutor memory could not be saved");throw;}
-        qInfo("[reply] Finished at %lld ms",timing.elapsed());
+        catch(const std::exception &e){replyWarning("[reply] Tutor memory save failed: %s",e.what());state("Answer written; tutor memory could not be saved");throw;}
+        replyInfo("[reply] Finished at %lld ms",timing.elapsed());
         state(live ? "Answer written in black ink" : resultAnswer.image ? "Grayscale image added; scroll down if needed" : !resultAnswer.diagram.isEmpty() ? "Diagram added; scroll down if needed" : resultAnswer.plot ? "Plot added; scroll down if needed" : resultAnswer.search ? (web.sources.isEmpty() ? "Web answer added; source links unavailable" : "Web answer + sources added") : "Answer added; scroll down if needed");
 
-    } catch(const std::exception &error) { qWarning("[reply] Request failed: %s",error.what()); state(continuedWriting ? "Writing continued; finish with a zigzag" : QString::fromUtf8(error.what())); }
+    } catch(const std::exception &error) { replyWarning("[reply] Request failed: %s",error.what()); state(continuedWriting ? "Writing continued; finish with a zigzag" : QString::fromUtf8(error.what())); }
     feedbackShow(false,completed);
     busy=false;
 }
@@ -443,10 +444,10 @@ static void rememberWork() {
             std::vector<DiaryRmStroke> strokes;
             if(rm.exists()&&rm.open(QIODevice::ReadOnly))require(diaryRmStrokes(rm.readAll(),strokes),"A page file has a format this version cannot read");
             int drawn=0;QImage image=diaryRenderRm(strokes,6000,&drawn);
-            qInfo("[reply] Page %d: %d strokes, image %dx%d",index+1,drawn,image.width(),image.height());
+            replyInfo("[reply] Page %d: %d strokes, image %dx%d",index+1,drawn,image.width(),image.height());
             shots.push_back({index,pageId,diaryRmParts(image),image.isNull()});
         }
-        qInfo("[reply] Pages collected in %lld ms (%zu pages)",timing.elapsed(),shots.size());
+        replyInfo("[reply] Pages collected in %lld ms (%zu pages)",timing.elapsed(),shots.size());
 
         QDir().mkpath(stateDir+"/notebooks/"+notebookId+"/memories");
         const QString memoryDir=stateDir+"/notebooks/"+notebookId+"/memories";
@@ -487,20 +488,20 @@ static void rememberWork() {
             bool accepted=false;
             for(auto item:doc.object().value("pages").toArray()){auto o=item.toObject();QString note=o.value("note").toString().trimmed();
                 int page=single?list[from]->index+1:o.value("page").toInt();
-                if(page<1||page>total||note.isEmpty()){qInfo("[reply] Note skipped (page %d, %lld chars)",o.value("page").toInt(),(long long)note.size());continue;}
+                if(page<1||page>total||note.isEmpty()){replyInfo("[reply] Note skipped (page %d, %lld chars)",o.value("page").toInt(),(long long)note.size());continue;}
                 const bool blank=note.startsWith("Blank page");
                 const QString old=notes.value(page-1);
                 const bool oldReal=!old.isEmpty()&&!old.startsWith("Blank page");
                 if(blank&&oldReal)continue;
                 notes[page-1]=(single&&oldReal?old+" "+note:note).left(4000);accepted=true;
-                qInfo("[reply] Page %d note: %s",page,qPrintable(note.left(60)));}
-            if(!accepted)qInfo("[reply] No usable note in reply for page %d: %s",list[from]->index+1,qPrintable(text.left(300)));
+                replyInfo("[reply] Page %d note: %s",page,qPrintable(note.left(60)));}
+            if(!accepted)replyInfo("[reply] No usable note in reply for page %d: %s",list[from]->index+1,qPrintable(text.left(300)));
         }
         };
         readPages(toRead,1);
         // Pages the model skipped are retried one at a time, then given an honest placeholder.
         std::vector<Shot*> missing;for(auto *shot:toRead)if(!notes.contains(shot->index))missing.push_back(shot);
-        if(!missing.empty()){qInfo("[reply] %zu pages had no note; retrying",missing.size());readPages(missing,1);}
+        if(!missing.empty()){replyInfo("[reply] %zu pages had no note; retrying",missing.size());readPages(missing,1);}
         for(auto *shot:toRead)if(!notes.contains(shot->index))notes[shot->index]="No note could be made for this page; it may be blank or unreadable.";
         // One file per page; only the window just read is kept, so the stated scope is true.
         for(const auto &old:QDir(memoryDir).entryInfoList({"*.md"},QDir::Files))QFile::remove(old.filePath());
@@ -511,10 +512,10 @@ static void rememberWork() {
             QString body=QString("Page %1 of %2 (read %3, drawn from the pen strokes, so typed text and PDF backgrounds are not included; may be out of date): %4\n").arg(shot.index+1).arg(total).arg(stamp,note);
             diaryPrivateSave(memoryDir+QString("/page-%1_%2.md").arg(shot.index+1,4,10,QChar('0')).arg(shot.id.left(8)),body.toUtf8());++written;
         }
-        qInfo("[reply] Notebook memory built: %d pages in %lld ms",written,timing.elapsed());
+        replyInfo("[reply] Notebook memory built: %d pages in %lld ms",written,timing.elapsed());
         state(QString("Notebook memory updated: %1 pages remembered").arg(written));
     } catch(const std::exception &error) {
-        qWarning("[reply] Remember failed: %s",error.what());
+        replyWarning("[reply] Remember failed: %s",error.what());
         state(QString::fromUtf8(error.what()));
     }
     feedbackShow(false);busy=false;
@@ -604,13 +605,13 @@ extern "C" char *diary_status(const char *) {
 extern "C" char _xovi_shouldLoad() {
     if (QSysInfo::currentCpuArchitecture() != "arm64") { qWarning() << "[reply] Unsupported CPU" << QSysInfo::currentCpuArchitecture(); return false; }
     QFile hardware("/sys/firmware/devicetree/base/model");
-    if (!hardware.open(QIODevice::ReadOnly) || !hardware.readAll().startsWith("reMarkable Ferrari")) { qWarning("[reply] Hardware identity check failed"); return false; }
+    if (!hardware.open(QIODevice::ReadOnly) || !hardware.readAll().startsWith("reMarkable Ferrari")) { replyWarning("[reply] Hardware identity check failed"); return false; }
     QFile version("/etc/os-release");
-    if (!version.open(QIODevice::ReadOnly)) { qWarning("[reply] Cannot read firmware identity"); return false; }
+    if (!version.open(QIODevice::ReadOnly)) { replyWarning("[reply] Cannot read firmware identity"); return false; }
     const auto firmwareLines=version.readAll().split('\n');
-    if (!firmwareLines.contains("IMG_VERSION=\"3.29.0.153\"") && !firmwareLines.contains("IMG_VERSION=\"3.29.1.0\"")) { qWarning("[reply] Firmware identity check failed"); return false; }
+    if (!firmwareLines.contains("IMG_VERSION=\"3.29.0.153\"") && !firmwareLines.contains("IMG_VERSION=\"3.29.1.0\"")) { replyWarning("[reply] Firmware identity check failed"); return false; }
     const bool supported = dlsym(RTLD_DEFAULT,"_Z21qRegisterResourceDataiPKhS0_S0_")!=nullptr;
-    qInfo("[reply] Paper Pro runtime check: Qt resources %s", supported ? "available" : "unavailable");
+    replyInfo("[reply] Paper Pro runtime check: Qt resources %s", supported ? "available" : "unavailable");
     return supported;
 }
 extern "C" char *diary_probe(const char *arg) {
@@ -628,7 +629,7 @@ extern "C" char *diary_probe(const char *arg) {
             if(matches){QFile marker(base+"/fast-capture-verified");require(marker.open(QIODevice::WriteOnly),"Cannot enable verified capture");marker.write("3.29.0.153\n");}
             else QFile::remove(base+"/fast-capture-verified");
             QString result=QString("Capture comparison: %1; memory %2 ms, PNG %3 ms").arg(matches?"MATCH":"MISMATCH").arg(directMs).arg(legacyMs);
-            qInfo().noquote()<<"[reply]"<<result;state(result);
+            replyInfo("[reply] %s",qUtf8Printable(result));state(result);
         }catch(const std::exception &e){state(QString::fromUtf8(e.what()));}busy=false;}).detach();
         return response(QJsonObject{{"ok",true}});
     }

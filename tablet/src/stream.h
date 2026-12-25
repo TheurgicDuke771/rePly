@@ -13,6 +13,7 @@ class DiaryEventStream {
 public:
     QJsonObject completed;
     bool failed=false;
+    QJsonObject error; // provider's error object, for the log
     // Claude streams Messages events instead of Responses events.
     bool anthropic=false;TomClaudeStream claude;
     void feed(const QByteArray &bytes,const std::function<void(const QString&)> &delta) {
@@ -25,9 +26,14 @@ public:
             if(line.startsWith("data:")){if(!data.isEmpty())data+='\n';data+=line.mid(5).trimmed();}
             else if(line.isEmpty() && !data.isEmpty()) {
                 auto frame=data;data.clear();if(frame=="[DONE]")continue;
-                QJsonParseError error;auto doc=QJsonDocument::fromJson(frame,&error);
-                if(error.error!=QJsonParseError::NoError || !doc.isObject())throw std::runtime_error("Invalid streaming event");
+                QJsonParseError parseError;auto doc=QJsonDocument::fromJson(frame,&parseError);
+                if(parseError.error!=QJsonParseError::NoError || !doc.isObject())throw std::runtime_error("Invalid streaming event");
                 auto event=doc.object();auto type=event.value("type").toString();
+                if(type=="error" || type=="response.failed") {
+                    error=event.value(type=="error"?"error":"response").toObject();
+                    if(type=="response.failed")error=error.value("error").toObject();
+                    if(error.isEmpty())error=event;
+                }
                 if(anthropic){claude.event(event,delta);if(claude.failed)failed=true;if(!claude.completed.isEmpty())completed=claude.completed;continue;}
                 if(type=="response.output_text.delta")delta(event.value("delta").toString());
                 else if(type=="response.completed")completed=event.value("response").toObject();

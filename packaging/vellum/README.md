@@ -39,6 +39,7 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 | r20 | **Fix:** long answers in a small answer font failed with "Answer has too many pen movements" before any ink was written. Each 1200 px ink section is now drawn in batches of at most 2000 strokes and 100000 points (`diaryInkBatches` in `inkpagination.h`), below `drawLetterPaths`' limits of 3000 and 150000, in the same stroke order. Measured with rePly's renderer: a one-page answer at 8 pt has up to 5374 strokes in one section. |
 | r21 | **Pen width:** new `config.json` key `ink_thickness` (1 thin, 2 medium, 3 thick Fineliner; default 2, unchanged) for written answers; the Paper Pro stores hand-written thin Fineliner ink as thickness 1.0. The chosen width is logged (`[reply] Ink pen: ...`). **Dots:** list bullets are drawn by rePly at a size that follows the body font (Qt's disc was about 3 px at small fonts and thinned to an inkless 0.4 px move); tiny full stops and i-dots that thinning erased completely get a pixel back; and a compact filled mark that thins to a speck is written as a small filled spiral of its own size. |
 | r22 | **Answer font: Kalam Light** (Indian Type Foundry, SIL OFL 1.1) instead of Caveat, at about 12 pt on the Paper Pro (38 px body; headings scale from it) and with no bold anywhere: headings and `**bold**` use the same light weight, because a synthesized bold fills small letters before they are thinned to pen lines. The unmodified font and its licence are downloaded at build time from google/fonts at a pinned commit (`_fonts_commit`, checked by `sha512sums`) and installed as `/home/root/.config/reply/Kalam-Light.ttf` and `/home/root/.vellum/share/licenses/reply/Kalam-OFL.txt`; Caveat is no longer installed. `ink_thickness` now defaults to 1 (thin Fineliner); set 2 for the earlier medium pen. |
+| r23 | **Logs kept on the tablet:** rePly's log lines are also written to daily files in `/home/root/.local/share/reply/logs/`, which survive reboots. New `config.json` key `log_days` (default 7, 0-90, 0 = no files). Failed API requests also log the provider's own explanation (`[reply] API error: ... http= type= request_id= message=`; keys are hidden), and an answer that is too large logs its size and the limit. |
 
 ## Building and releasing (GitHub Actions)
 
@@ -139,6 +140,17 @@ Older setups with `agents.json` (notebook id mapped to a name) are adopted once 
 With `"debug": true` in `config.json`, commands written to `/home/root/.config/reply/probe` (`list|get|set|call|wait|shot`) are run against the notebook view and answered in `/tmp/reply-probe.out`. Leave it off normally.
 
 ## Logs and diagnostics
+
+From r23, rePly keeps its own log files on the tablet: `/home/root/.local/share/reply/logs/reply-YYYY-MM-DD.log`, with `reply.log` pointing to the newest. Times are in the `timezone` from `config.json`.
+
+```bash
+ssh root@<tablet-ip> 'tail -n 50 -F /home/root/.local/share/reply/logs/reply.log'       # live
+ssh root@<tablet-ip> 'grep -h WARN /home/root/.local/share/reply/logs/reply-*.log'     # failures on all kept days
+```
+
+`log_days` in `config.json` sets how many days are kept, today included (default 7, 0-90, 0 = no files); no restart needed. Old files are deleted when the next line is logged. A day's file stops at 5 MB. `reply-config` rewrites `config.json`, so set `log_days` again after running it. The files can quote the start of page notes: they are readable by root only and should not be shared unchecked.
+
+The same lines are in the journal, together with everything else the UI logs:
 
 - `journalctl -u xochitl -f | grep '\[reply\]'`: capture, answer ready, page check, writing, finished. Failed requests log `[reply] Request failed: <reason>` (r9 and later).
 - A failure shows as a `!` on the wand and, from r9, its reason is in the log. Before r9 nothing was logged; reproduce against the API from your computer to see the HTTP error text.

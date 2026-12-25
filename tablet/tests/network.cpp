@@ -28,10 +28,16 @@ int main(int argc,char **argv) {
                      "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" streams\"}}\n\n"
                      "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"
                      "data: {\"type\":\"message_stop\"}\n\n";
+            if(body.value("fail").toBool()) {
+                data="{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad model\"}}";
+                socket->write("HTTP/1.1 400 Bad Request\r\nrequest-id: req_test\r\nContent-Type: application/json\r\nContent-Length: "+QByteArray::number(data.size())+"\r\nConnection: keep-alive\r\n\r\n"+data);return;
+            }
             if(body.value("hang").toBool())return;
             socket->write("HTTP/1.1 200 OK\r\nContent-Type: "+QByteArray(body.value("stream").toBool()?"text/event-stream":"application/json")+"\r\nContent-Length: "+QByteArray::number(data.size())+"\r\nConnection: keep-alive\r\n\r\n"+data);
         });
     });
+    static QStringList warnings;static QMutex warningsMutex;
+    qInstallMessageHandler([](QtMsgType type,const QMessageLogContext&,const QString &text){if(type==QtWarningMsg){QMutexLocker lock(&warningsMutex);warnings<<text;}});
     std::thread worker([&]{
         auto valid=[] {return true;};
         assert(diaryApiRequest({},"test-only",valid).value("status")=="completed");
@@ -42,12 +48,22 @@ int main(int argc,char **argv) {
         auto claudeReply=diaryApiRequest(QJsonObject{{"model","claude-test"},{"input","hi"}},"test-only",valid,false,[&](const QString &d){claude+=d;},"anthropic");
         assert(claude=="claude streams");assert(responseText(claudeReply)=="claude streams");
         bool failed=false;try {diaryApiRequest({},"test-only",valid,false,[](const QString&){throw std::runtime_error("drawing cancelled");});}catch(const std::exception&){failed=true;}assert(failed);
+        // Plain and streamed failures both log the provider's explanation, and only once.
+        DiaryEventStream broken;broken.anthropic=true;
+        broken.feed("data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",[](const QString&){});
+        assert(broken.failed && broken.error.value("type")=="overloaded_error");
+        {QMutexLocker lock(&warningsMutex);warnings.clear();}
+        failed=false;
+        try{diaryApiRequest(QJsonObject{{"model","claude-test"},{"input","hi"},{"fail",true}},"test-only",valid);}catch(const std::exception &e){failed=QString(e.what()).contains("HTTP 400");}
+        assert(failed);
+        {QMutexLocker lock(&warningsMutex);assert(warnings.filter("API error").size()==1);assert(warnings.filter("API error").first().contains("type=invalid_request_error")&&warnings.filter("API error").first().contains("bad model"));warnings.clear();}
         QElapsedTimer time;time.start();failed=false;
         try{diaryApiRequest(QJsonObject{{"hang",true}},"test-only",[&]{return time.elapsed()<100;});}catch(const std::exception&){failed=true;}
         assert(failed&&time.elapsed()<2000);
+        {QMutexLocker lock(&warningsMutex);assert(warnings.filter("API error").isEmpty());}
         QMetaObject::invokeMethod(&app,&QCoreApplication::quit,Qt::QueuedConnection);
     });
     QTimer::singleShot(10000,&app,[]{std::abort();});app.exec();worker.join();
-    assert(requests==5);assert(connections==1);
+    assert(requests==6);assert(connections==1);
     std::cout<<"PASS: persistent HTTP connection, streaming during slow consumption, Claude SSE streaming, callback failure, cancelled stalled request\n";
 }
