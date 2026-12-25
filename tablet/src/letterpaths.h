@@ -177,25 +177,39 @@ inline std::vector<QPolygonF> letterPaths(const QImage &source) {
 }
 
 // Traced paths have a point on every pixel, and each point costs a pen report and a
-// pause. Keep only the points needed to stay within `tolerance` px of the traced line
-// (Ramer-Douglas-Peucker). Small marks (dots, bullets) are left exactly as traced.
-inline QPolygonF diarySimplifyPath(const QPolygonF &path,double tolerance=0.35) {
+// pause. Smooth away the pixel staircase, then place points evenly, at most `spacing`
+// px apart along the curve. Even points keep curves round; dropping the points of a
+// nearly straight run (beta2-r1) left visible corners in the letters.
+// Dots, bullets and tiny marks are left exactly as traced, and open ends do not move.
+inline QPolygonF diarySmoothPath(const QPolygonF &path,double spacing=2.0,int passes=5) {
+    if(path.size()<4||spacing<=0)return path;
     const QRectF box=path.boundingRect();
-    if(path.size()<3||std::max(box.width(),box.height())<12)return path;
-    std::vector<char> keep(path.size(),0);keep.front()=keep.back()=1;
-    std::vector<std::pair<int,int>> spans{{0,int(path.size())-1}};
-    while(!spans.empty()) {
-        const auto [first,last]=spans.back();spans.pop_back();
-        const QPointF a=path[first],d=path[last]-a;const double length2=d.x()*d.x()+d.y()*d.y();
-        double farthest=tolerance;int at=-1;
-        for(int i=first+1;i<last;++i) {
-            const QPointF v=path[i]-a;
-            const double t=length2>0?std::clamp((v.x()*d.x()+v.y()*d.y())/length2,0.0,1.0):0;
-            const double distance=std::hypot(v.x()-t*d.x(),v.y()-t*d.y());
-            if(distance>farthest){farthest=distance;at=i;}
-        }
-        if(at>0){keep[at]=1;spans.push_back({first,at});spans.push_back({at,last});}
+    const double size=std::max(box.width(),box.height());
+    // Under 12 px, smooth only a piece that runs from one end to the other (the tail of
+    // a g), never a mark that curls up on itself (a bullet's filled spiral).
+    const bool runs=QLineF(path.first(),path.last()).length()>0.6*std::hypot(box.width(),box.height());
+    if(size<5||(size<12&&!runs))return path;
+    QPolygonF smooth=path;
+    const bool closed=path.first()==path.last();
+    const int count=path.size()-(closed?1:0);
+    for(int pass=0;pass<passes;++pass) {
+        const QPolygonF from=smooth;
+        for(int i=closed?0:1;i<(closed?count:count-1);++i)
+            smooth[i]=(from[(i+count-1)%count]+from[i]*2+from[(i+1)%count])/4;
+        if(closed)smooth.last()=smooth.first();
     }
-    QPolygonF out;for(int i=0;i<path.size();++i)if(keep[i])out<<path[i];
+    double length=0;
+    for(int i=1;i<smooth.size();++i)length+=QLineF(smooth[i-1],smooth[i]).length();
+    const int steps=std::max(1,int(std::ceil(length/spacing)));
+    QPolygonF out;out<<smooth.first();
+    double walked=0;int next=1;
+    for(int i=1;i<smooth.size()&&next<steps;++i) {
+        const double piece=QLineF(smooth[i-1],smooth[i]).length();
+        while(next<steps&&piece>0&&length*next/steps<=walked+piece) {
+            out<<smooth[i-1]+(smooth[i]-smooth[i-1])*((length*next/steps-walked)/piece);++next;
+        }
+        walked+=piece;
+    }
+    out<<smooth.last();
     return out;
 }
