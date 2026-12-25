@@ -148,8 +148,10 @@ From r23, rePly keeps its own log files on the tablet: `/home/root/.local/share/
 
 ```bash
 ssh root@<tablet-ip> 'tail -n 50 -F /home/root/.local/share/reply/logs/reply.log'       # live
-ssh root@<tablet-ip> 'grep -h WARN /home/root/.local/share/reply/logs/reply-*.log'     # failures on all kept days
+ssh root@<tablet-ip> 'grep -hE "ERROR|WARN" /home/root/.local/share/reply/logs/reply-*.log'   # problems on all kept days
 ```
+
+Levels: `ERROR` means something you asked for did not happen (failed request, failed notebook memory, failed firmware check), `WARN` is a detail worth a look, `INFO` is normal progress and anything you cancelled. Up to 0.1.0_beta2-r2 failures were logged as `WARN`.
 
 `log_days` in `config.json` sets how many days are kept, today included (default 7, 0-90, 0 = no files); no restart needed. Old files are deleted when the next line is logged. A day's file stops at 5 MB. `reply-config` rewrites `config.json`, so set `log_days` again after running it. The files can quote the start of page notes: they are readable by root only and should not be shared unchecked.
 
