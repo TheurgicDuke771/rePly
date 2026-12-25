@@ -34,7 +34,7 @@ class DiaryTutorSession {
     QString folder,settingsFile;
     int recentExchanges=20;
 public:
-    bool enabled=false;QString profile;QString memoryNotes;bool persona=false;int memoryPages=25;QJsonArray history;QJsonObject apiReply;
+    bool enabled=false;QString profile;QString memoryNotes;int notePages=0;bool persona=false;int memoryPages=25;QJsonArray history;QJsonObject apiReply;
     static QString readText(const QString &path,qint64 limit,const char *what) {
         QFile f(path);if(!f.exists())return QString();
         if(!f.open(QIODevice::ReadOnly)||f.size()>limit)throw std::runtime_error(what);
@@ -103,7 +103,12 @@ public:
         // Notes on earlier pages, newest page last; written by the catch-up reader, never by hand.
         QDir memories(nbState+"/memories");
         auto notes=memories.entryInfoList({"*.md"},QDir::Files,QDir::Name);
-        for(const auto &note:notes)if(memoryNotes.size()<64*1024)memoryNotes+=readText(note.filePath(),32*1024,"Cannot read notebook memory")+"\n";
+        // Over the limit, the oldest pages are left out, never the newest.
+        for(int i=notes.size()-1;i>=0;--i) {
+            const QString text=readText(notes[i].filePath(),32*1024,"Cannot read notebook memory")+"\n";
+            if(memoryNotes.size()+text.size()>96*1024)break;
+            memoryNotes.prepend(text);++notePages;
+        }
         enabled=true;loadHistory();
     }
     static QString personaPolicy() {return QString::fromUtf8("\nPERSONAL NOTEBOOK ASSISTANT MODE: The following notebook policy overrides generic complete-solution, no-follow-up and latest-question rules. Read the latest LEARNER CONTRIBUTION, including an attempted answer without a question mark. command must transcribe that contribution faithfully (including errors) with only enough context to identify the exercise. Do not turn a wrong learner answer into a corrected transcription. Use the persistent history to identify the outstanding question. Old assistant messages may be structured rendering envelopes; their text field was the lesson. Historical images are represented by their transcribed contribution; ask if a missing visual detail matters.\n");}
@@ -126,14 +131,76 @@ public:
         if(!memoryNotes.trimmed().isEmpty())text+="\nPAGE NOTES (oldest first):\n"+memoryNotes;
         return text;
     }
-    void prepare(QJsonObject &payload) const {
+    static QString messageText(const QJsonObject &item) {
+        const auto content=item.value("content");
+        if(content.isString())return content.toString();
+        QString text;for(auto part:content.toArray())text+=part.toObject().value("text").toString();
+        return text;
+    }
+    // The recent exchanges as the learner saw them: one question and one answer each. The saved
+    // history holds the raw replies, where a search or picture is a routing envelope followed by
+    // what was delivered; an envelope's own text was then never shown, so it must not be replayed.
+    QJsonArray conversation() const {
+        static const QRegularExpression delivered("^Delivered on the tablet \\((\\w+)\\): ");
+        QJsonArray out;QString shown,envelope;
+        auto flush=[&] {
+            const QString text=shown.isEmpty()?envelope:shown;
+            if(!text.trimmed().isEmpty())out.append(QJsonObject{{"role","assistant"},{"content",text}});
+            shown.clear();envelope.clear();
+        };
+        for(auto value:recent()) {
+            const auto item=value.toObject();
+            if(item.value("type").toString()=="compaction"){flush();out.append(item);continue;}
+            const QString role=item.value("role").toString();
+            if(role=="user"){flush();out.append(item);continue;}
+            if(role!="assistant")continue; // reasoning and tool records are not part of the conversation
+            const QString text=messageText(item);
+            const auto match=delivered.match(text);
+            if(match.hasMatch()) {
+                const QString kind=match.captured(1),body=text.mid(match.capturedLength());
+                shown=kind=="search"||kind=="text"?body:"[Shown on the page as a "+(kind=="image"?QString("picture"):kind)+"] "+body;
+                continue;
+            }
+            const auto reply=QJsonDocument::fromJson(text.toUtf8()).object();
+            const QString kind=reply.value("kind").toString();
+            if(kind.isEmpty())envelope=text;
+            else if(kind=="table"||kind=="checklist"||kind=="calendar")
+                envelope="[Shown on the page as a "+kind+"] "+QString::fromUtf8(QJsonDocument(reply.value(kind=="calendar"?"calendar":"template").toObject()).toJson(QJsonDocument::Compact));
+            else envelope=reply.value("text").toString();
+        }
+        flush();return out;
+    }
+    // Every request about a page goes through here, so reading, searching and drawing
+    // all know the same background, page notes and conversation.
+    void addContext(QJsonObject &payload,const QString &policy) const {
         if(!enabled)return;
         QString instructions=payload.value("instructions").toString();
-        if(persona)instructions+=personaPolicy()+profile;
+        if(persona)instructions+=policy+profile;
         instructions+="\n"+scopeNote();
         payload.insert("instructions",instructions);
-        QJsonArray input=recent();for(auto item:payload.value("input").toArray())input.append(item);
+        QJsonArray input=conversation();
+        const auto now=payload.value("input");
+        if(now.isString())input.append(QJsonObject{{"role","user"},{"content",now}});
+        else for(auto item:now.toArray())input.append(item);
         payload.insert("input",input);
+    }
+    // A second step for the same question (web search, picture). It gets the page image and the
+    // question as written, so "above" or "that table" means the same thing as in the first step.
+    void prepareFollowUp(QJsonObject &payload,const QJsonObject &pageImage,const QString &question,const QString &task) const {
+        QJsonArray content;
+        content.append(QJsonObject{{"type","input_text"},{"text",
+            "The notebook page is attached. The learner's latest contribution, transcribed:\n"+question+"\n\n"+task}});
+        if(!pageImage.isEmpty())content.append(pageImage);
+        payload.insert("input",QJsonArray{QJsonObject{{"role","user"},{"content",content}}});
+        payload.insert("instructions",payload.value("instructions").toString()+
+            "\nCONTEXT: Use the page, the earlier conversation and any page notes to understand what the learner means, including words like above, earlier or that. "
+            "Stay consistent with earlier answers about the learner's own work; if you now recommend something different, say so and why. "
+            "Only say that context is missing when it is really in none of these.");
+        addContext(payload,"\nBACKGROUND FOR THIS NOTEBOOK:\n");
+    }
+    void prepare(QJsonObject &payload) const {
+        if(!enabled)return;
+        addContext(payload,personaPolicy());
         payload.insert("context_management",QJsonArray{QJsonObject{{"type","compaction"},{"compact_threshold",20000}}});
     }
     void commit(const QString &learner,const QString &displayed,const QString &kind) {

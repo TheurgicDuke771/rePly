@@ -1,7 +1,7 @@
 maintainer="Local Build <local@example.com>"
 pkgname=reply
 pkgver=0.1.0_beta2
-pkgrel=3
+pkgrel=4
 upstream_author="vudh-dev"
 category="apps"
 pkgdesc="Handwrite a question, tap the toolbar wand, and OpenAI or Claude answers in editable ink"

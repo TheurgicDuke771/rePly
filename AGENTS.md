@@ -16,7 +16,7 @@ A fork of [vudh-dev/rePly](https://github.com/vudh-dev/rePly): you handwrite a q
 | `tablet/src/diary.cpp` | Plugin entry points (`diary_start`, `diary_remember`, `diary_cancel`, ...) and the main flows: answer a page, build notebook memory (`rememberWork`). |
 | `tablet/src/anthropic.h` | Translates the internal OpenAI-Responses-shaped payload to the Anthropic Messages API and back (web search, citations, effort, structured output). `TomClaudeStream` parses Messages SSE. |
 | `tablet/src/api.h`, `stream.h`, `response.h` | HTTP requests, streaming, response validation (`responseText`). |
-| `tablet/src/tutor.h` | Per-notebook memory: settings, recent exchanges, page notes. |
+| `tablet/src/tutor.h` | Per-notebook memory: settings, recent exchanges, page notes. Every request about a page must take its context from here (`prepare`, or `prepareFollowUp` for a second step such as search). |
 | `tablet/src/rmpage.h` | Reads `.rm` stroke files and renders pages for the memory reader. |
 | `tablet/src/svgimage.h` | Allowlist SVG sanitiser + renderer for Claude pictures. |
 | `tablet/reply.qmd`, `reply.xovi`, `reply.map`, `icons/` | UI injection, xovi hooks, toolbar icons. |

@@ -21,6 +21,15 @@ int main(int argc,char **argv){
  for(const auto &question:{"Who was president in 1990?","Explain electric current","Why does the Moon shine?"}) {
   DiaryAnswer a;a.command=question;diaryRequireFreshSearch(a);assert(!a.search);
  }
+ // Time words about the learner's own work leave the model's context-aware answer alone.
+ for(const auto &question:{"Currently our garden plan has tomatoes in every bed. Does that change what you suggest above?",
+   "Based on this week's notes, what are my latest action items?","Summarize what we decided recently","Is the answer above still right today?"}) {
+  DiaryAnswer a;a.command=question;a.text="From the notebook";diaryRequireFreshSearch(a);assert(!a.search&&a.text=="From the notebook");
+ }
+ // Public facts are still searched, also when the wording is personal.
+ for(const auto &question:{"What is the latest iPhone?","Can you tell me the most recent Nobel prize in physics?","What's the weather today in my city?","Latest news about our prime minister"}) {
+  DiaryAnswer a;a.command=question;a.text="An old answer";diaryRequireFreshSearch(a);assert(a.search);
+ }
  DiaryAnswer graph;graph.plot=true;graph.command="plot y=x today";diaryRequireFreshSearch(graph);assert(!graph.search);
  auto timedPayload=diarySearchPayload("Weather in Lowell MA","gpt-4.1-mini","America/New_York",example);
  assert(timedPayload["instructions"].toString().contains("2026-10-19 09:42 PM EDT"));

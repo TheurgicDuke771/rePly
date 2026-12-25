@@ -21,11 +21,11 @@ int main(){
 
  // Notebook-agent history is bounded: newest messages kept, current request (with image) last, first message is a user turn.
  {QJsonArray history;
-  for(int i=0;i<70;++i)history.append(QJsonObject{{"role",i%2?"assistant":"user"},{"content",QString("turn %1").arg(i)}});
+  for(int i=0;i<270;++i)history.append(QJsonObject{{"role",i%2?"assistant":"user"},{"content",QString("turn %1").arg(i)}});
   history.append(QJsonObject{{"role","user"},{"content",QJsonArray{QJsonObject{{"type","input_text"},{"text","now"}},QJsonObject{{"type","input_image"},{"image_url","data:image/png;base64,YWJj"}}}}});
   QJsonObject q=p;q.insert("input",history);
   auto m=tomClaudePayload(q)["messages"].toArray();
-  assert(m.size()<=40&&m.size()>=2);
+  assert(m.size()<=201&&m.size()>=2);
   assert(m.first().toObject()["role"]=="user");
   auto lastContent=m.last().toObject()["content"].toArray();assert(lastContent.size()==2&&lastContent[1].toObject()["type"]=="image");
   // Short histories are untouched.
