@@ -2,6 +2,10 @@
 
 Tablet package releases of this fork are named `<pkgver>-r<pkgrel>`. The 0.1.0_beta1 releases (r3 to r24) are described one by one in [packaging/vellum/README.md](packaging/vellum/README.md#version-history).
 
+## Tablet 0.1.0_beta2-r2 (2026-12-25)
+
+- **Smoother letters:** beta2-r1 reduced each stroke to a few points joined by straight lines, which gave round letters visible corners. Strokes are now smoothed and followed with evenly spaced points, including short pieces such as the tail of a "g". Dots and bullets are unchanged. The estimated writing time stays about the same as in beta2-r1. New default: `ink_step_px` 2 (was 4).
+
 ## Tablet 0.1.0_beta2-r1 (2026-12-25)
 
 - **Faster writing:** a stroke is reduced to the points that define its shape (within 0.35 px) instead of one pen report per pixel, and the default pauses are shorter. The estimated writing time of a 4500-character answer drops from about 216 s to 58 s. New defaults: `ink_step_px` 4, `ink_step_us` 600, `ink_stroke_us` 1500; values set in `config.json` still apply.

@@ -108,7 +108,7 @@ Ink is written by replaying pen events. Optional keys in `/home/root/.config/rep
 
 | Key | Range | Default | Meaning |
 | --- | --- | --- | --- |
-| `ink_step_px` | 1-8 | 4 | Maximum pixels between pen reports |
+| `ink_step_px` | 1-8 | 2 | Pixels between pen reports along the smoothed stroke; higher is faster but less round |
 | `ink_step_us` | 0-5000 | 600 | Pause after each report (microseconds) |
 | `ink_stroke_us` | 0-20000 | 1500 | Pause after each stroke (microseconds) |
 | `ink_thickness` | 1-3 | 1 | Fineliner width: 1 thin, 2 medium, 3 thick |
