@@ -20,6 +20,8 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 
 ## Version history
 
+Releases from 0.1.0_beta2 on are listed in the repository's [CHANGELOG.md](../../CHANGELOG.md). These are the 0.1.0_beta1 releases:
+
 | pkgrel | Change |
 | --- | --- |
 | r3 | First build. Claude web search, streaming ink, effort, SVG pictures. |
@@ -51,7 +53,7 @@ Package facts: it depends on `remarkable-os>=3.29 <3.30`, `xovi`, `qt-resource-r
 - `main` is protected: changes arrive by pull request and are **squash-merged** (one PR = one commit on `main`). Every PR runs two required checks: `tablet-changes` decides whether `tablet/` or `packaging/vellum/` (not `*.md`) changed; if so, `tablet-apk` builds the apk with a throwaway key (nothing published) and must pass, otherwise it is skipped and the PR can merge at once.
 - **Bump `pkgrel` for every change you want on the tablet.** If a version is already released and `tablet/` or the recipe changed since, the run fails and asks for the bump (vellum only upgrades to a higher version).
 
-Release flow from any machine: on a branch, change `tablet/`, bump `pkgrel` in `reply/VELBUILD` and add a line to the version history; open a PR, wait for `tablet-apk` to pass, squash-merge it; the run on `main` publishes the release; then install from the tablet (below).
+Release flow from any machine: on a branch, change `tablet/`, bump `pkgrel` in `reply/VELBUILD` and add an entry to `CHANGELOG.md`; open a PR, wait for `tablet-apk` to pass, squash-merge it; the run on `main` publishes the release; then install from the tablet (below).
 
 ### Rotating the CI key
 
@@ -63,7 +65,7 @@ Generate a new key, put its public half in `reply-ci.rsa.pub`, set the secret (`
    ```bash
    docker run --rm -v "$PWD":/repo:ro ubuntu:24.04 sh -ec 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq g++ pkg-config qt6-base-dev qt6-declarative-dev libqt6svg6-dev python3 nodejs; TMPDIR=/tmp sh /repo/packaging/vellum/run-host-tests.sh /repo'
    ```
-2. Bump `pkgrel` in `reply/VELBUILD` and add a version-history line.
+2. Bump `pkgrel` in `reply/VELBUILD` and add an entry to `CHANGELOG.md`. When `pkgver` changes, `pkgrel` starts again at 1.
 3. Open a pull request. When `tablet-apk` passes, squash-merge it; the **Tablet apk** run on `main` builds, signs and publishes the release.
 
 ## Installing on the tablet
@@ -106,12 +108,12 @@ Ink is written by replaying pen events. Optional keys in `/home/root/.config/rep
 
 | Key | Range | Default | Meaning |
 | --- | --- | --- | --- |
-| `ink_step_px` | 1-8 | 2 | Maximum pixels between pen reports |
-| `ink_step_us` | 0-5000 | 1000 | Pause after each report (microseconds) |
-| `ink_stroke_us` | 0-20000 | 8000 | Pause after each stroke (microseconds) |
+| `ink_step_px` | 1-8 | 4 | Maximum pixels between pen reports |
+| `ink_step_us` | 0-5000 | 600 | Pause after each report (microseconds) |
+| `ink_stroke_us` | 0-20000 | 1500 | Pause after each stroke (microseconds) |
 | `ink_thickness` | 1-3 | 1 | Fineliner width: 1 thin, 2 medium, 3 thick |
 
-On a Paper Pro, `6 / 300 / 1500` wrote cleanly and was 35-55% faster. If strokes look ragged, go back one step.
+Up to 0.1.0_beta1-r24 the defaults were `2 / 1000 / 8000`; set those if strokes look ragged or are missing. Since 0.1.0_beta2 a stroke is also reduced to the points that define its shape (within 0.35 px).
 
 ## Using it
 

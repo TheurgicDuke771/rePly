@@ -15,15 +15,16 @@ QJsonObject drawLetterPaths(const std::vector<QPolygonF> &paths, const QPointF &
     auto device=openInputDevice({},&error);
     if(!device)return failure("pen-device-unavailable",error);
     struct Lift { InputDevice &device; ~Lift(){penUp(device,nullptr);} } lift{*device};
-    // Pen speed is tunable in config.json (ink_step_px, ink_step_us, ink_stroke_us); defaults are the conservative original values.
-    double stepPx=2.0;unsigned stepUs=1000,strokeUs=8000;
+    // Pen speed is tunable in config.json (ink_step_px, ink_step_us, ink_stroke_us); up to r24 the defaults were 2, 1000 and 8000.
+    double stepPx=4.0;unsigned stepUs=600,strokeUs=1500;
     {QFile f("/home/root/.config/reply/config.json");
      if(f.open(QIODevice::ReadOnly)){auto c=QJsonDocument::fromJson(f.readAll()).object();
-         stepPx=std::clamp(c.value("ink_step_px").toDouble(2.0),1.0,8.0);
-         stepUs=unsigned(std::clamp(c.value("ink_step_us").toInt(1000),0,5000));
-         strokeUs=unsigned(std::clamp(c.value("ink_stroke_us").toInt(8000),0,20000));}}
+         stepPx=std::clamp(c.value("ink_step_px").toDouble(4.0),1.0,8.0);
+         stepUs=unsigned(std::clamp(c.value("ink_step_us").toInt(600),0,5000));
+         strokeUs=unsigned(std::clamp(c.value("ink_stroke_us").toInt(1500),0,20000));}}
     QElapsedTimer drawTimer;drawTimer.start();
-    for(const auto &path:paths) {
+    for(const auto &traced:paths) {
+        const QPolygonF path=diarySimplifyPath(traced);
         if(!diaryGuard())return failure("cancelled","Cancelled or page changed; partial ink may remain");
         if(path.isEmpty())continue;
         if(!penUp(*device,&error) || !penDownAt(*device,screenToInput(*device,path.first()+offset,canvas),&error))
