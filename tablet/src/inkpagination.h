@@ -6,22 +6,27 @@
 #include <algorithm>
 #include <cmath>
 
-inline std::vector<double> diaryInkCuts(const QImage &image,double height=1200) {
+// Cut `total` pixels into parts of at most `height`, between the text lines listed
+// in `lineBoxes` ("top,bottom;...") wherever a line would otherwise be split.
+inline std::vector<double> diaryInkCuts(const QString &lineBoxes,double total,double height) {
     std::vector<QPair<double,double>> lines;
-    for(auto entry:image.text("reply-lines").split(';',Qt::SkipEmptyParts)) {
+    for(auto entry:lineBoxes.split(';',Qt::SkipEmptyParts)) {
         auto pair=entry.split(',');if(pair.size()!=2)continue;
         bool a,b;double top=pair[0].toDouble(&a),bottom=pair[1].toDouble(&b);
         if(a&&b&&std::isfinite(top)&&std::isfinite(bottom)&&bottom>top)lines.push_back({top-3,bottom+3});
     }
     std::vector<double> cuts{0};
-    while(cuts.back()+height<image.height()) {
+    while(cuts.back()+height<total) {
         double start=cuts.back(),cut=start+height;
         // Resolve overlapping line boxes from different table columns.
         bool moved=true;while(moved){moved=false;for(auto line:lines)if(line.first<cut&&line.second>cut&&line.first>start+1){cut=line.first;moved=true;}}
         if(cut<=start+1)cut=start+height;
         cuts.push_back(cut);
     }
-    cuts.push_back(image.height());return cuts;
+    cuts.push_back(total);return cuts;
+}
+inline std::vector<double> diaryInkCuts(const QImage &image,double height=1200) {
+    return diaryInkCuts(image.text("reply-lines"),image.height(),height);
 }
 
 // Clip already-traced pen paths, so table rules crossing a section boundary

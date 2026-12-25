@@ -193,7 +193,7 @@ void work() {
         int width=area.width(), available=1825;
         state("Thinking...");
         bool demo=config.value("demo_mode").toBool(false);
-        bool pageChecked=false;QString streamRaw,streamedText;QVector<QImage> streamImages;int streamHeight=0;
+        bool pageChecked=false;QString streamRaw,streamedText;int streamHeight=0;
         auto checkPage=[&] {
             if(pageChecked)return;
             state("Checking page...");
@@ -222,9 +222,11 @@ void work() {
             checkPage();require(diaryGuard(),"Cancelled or page changed");
             replyInfo("[reply] Streaming ink starts at %lld ms",timing.elapsed());
             state("Writing black ink... tap stop to cancel");
-            auto result=writeLiveInk(rendered.image,QPointF(area.x(),top+streamHeight),screen.size());
-            if(!result.value("ok").toBool())throw std::runtime_error(result.value("message").toString().toStdString());
-            streamImages.append(rendered.image);streamHeight+=rendered.image.height();
+            for(const auto &section:rendered.sections) {
+                auto result=writeLiveInk(section,QPointF(area.x(),top+streamHeight),screen.size());
+                if(!result.value("ok").toBool())throw std::runtime_error(result.value("message").toString().toStdString());
+                streamHeight+=section.height();
+            }
         };
         auto streamDelta=[&](const QString &delta) {
             streamRaw+=delta;require(streamRaw.size()<=64000,"Oversized answer stream");
@@ -263,15 +265,15 @@ void work() {
             for(int i=0;i<web.sources.size();++i)text.replace(QString("[%1]").arg(i+1),QString());
             text=text.trimmed();
         }
-        QImage ink; QString renderError, renderedHtml;
+        QImage ink; QVector<QImage> sections; QString renderError, renderedHtml;
         bool streamed=!streamedText.isEmpty();
         if(streamed) {
             require(!resultAnswer.search && text.startsWith(streamedText.trimmed()),"Answer changed after streaming; partial ink may remain");
             QString remainder=text.mid(qMin(text.size(),streamedText.size()));
             writeChunk(remainder);
-            ink=QImage(width,streamHeight,QImage::Format_ARGB32_Premultiplied);ink.fill(Qt::transparent);
-            QPainter painter(&ink);int y=0;for(const auto &part:streamImages){painter.drawImage(0,y,part);y+=part.height();}painter.end();
-            renderedHtml=renderText(text).html;
+            // The ink is already on the page; this rendering is only the saved copy.
+            auto rendered=renderText(text);
+            ink=rendered.image;sections=rendered.sections;renderedHtml=rendered.html;
         }
         if(resultAnswer.image) {
             const QString provider=config.value("provider").toString("openai");
@@ -304,7 +306,7 @@ void work() {
             try {
                 auto rendered=renderDiaryMarkdown(text,QFontDatabase::applicationFontFamilies(fontId).first(),width,
                     QString(),QStringList(),resultAnswer.cellLines);
-                ink=rendered.image;renderedHtml=resultAnswer.search?diarySourcesHtml(web):rendered.html;
+                ink=rendered.image;sections=rendered.sections;renderedHtml=resultAnswer.search?diarySourcesHtml(web):rendered.html;
             } catch(const std::exception &error) {renderError=QString::fromUtf8(error.what());}
         });
         if(!renderError.isEmpty()) throw std::runtime_error(renderError.toStdString());
@@ -317,6 +319,12 @@ void work() {
         QString imagePath=answerDir+"/"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".png";
         require(ink.save(imagePath), "Cannot save answer image");
         QFile::setPermissions(imagePath,QFileDevice::ReadOwner|QFileDevice::WriteOwner);
+        QStringList extraPaths;
+        for(int i=1;i<sections.size();++i) {
+            extraPaths.append(imagePath.chopped(4)+QString("-%1.png").arg(i+1));
+            require(sections[i].save(extraPaths.last()),"Cannot save answer image");
+            QFile::setPermissions(extraPaths.last(),QFileDevice::ReadOwner|QFileDevice::WriteOwner);
+        }
         QString htmlPath=imagePath+".html";
         if(!renderedHtml.isEmpty()) {
             QFile html(htmlPath);
@@ -339,7 +347,13 @@ void work() {
         else if(live) {
             replyInfo("[reply] Writing starts at %lld ms",timing.elapsed());
             state("Writing black ink... tap stop to cancel");
-            result=writeLiveInk(ink,QPointF(area.x(),top),screen.size());
+            if(sections.size()>1)replyInfo("[reply] Long answer: writing %d sections",int(sections.size()));
+            double sectionTop=top;
+            for(const auto &section:sections) {
+                result=writeLiveInk(section,QPointF(area.x(),sectionTop),screen.size());
+                if(!result.value("ok").toBool())break;
+                sectionTop+=section.height();
+            }
         } else {
         state("Inserting image...");
         result=insertSceneImage(QJsonObject{{"path",imagePath},{"coordinateSpace","screen"},
@@ -347,6 +361,7 @@ void work() {
         }
         if(!result.value("ok").toBool()) {
             QFile::remove(imagePath);
+            for(const auto &path:extraPaths)QFile::remove(path);
             QFile::remove(htmlPath);
             QFile::remove(sourcePath);
             throw std::runtime_error(result.value("message").toString().toStdString());
