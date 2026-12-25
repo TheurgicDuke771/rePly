@@ -12,6 +12,7 @@
 #include <memory>
 #include "stream.h"
 #include "anthropic.h"
+#include "log.h"
 
 // One Qt network thread and connection pool for the lifetime of the plugin.
 // It keeps draining the response while the caller renders/draws incoming text.
@@ -53,9 +54,10 @@ inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key
         auto cancel=new QTimer(reply);
         QObject::connect(cancel,&QTimer::timeout,reply,[job,reply]{if(job->abort)reply->abort();});cancel->start(25);
         auto bytes=std::make_shared<QByteArray>();auto parser=std::make_shared<DiaryEventStream>();parser->anthropic=claude;
-        auto received=std::make_shared<qint64>(0);
-        auto drain=[job,reply,bytes,parser,received,imageGeneration,streaming] {
+        auto received=std::make_shared<qint64>(0);auto errorBody=std::make_shared<QByteArray>();
+        auto drain=[job,reply,bytes,parser,received,errorBody,imageGeneration,streaming] {
             auto chunk=reply->readAll();*received+=chunk.size();
+            if(errorBody->size()<65536 && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200)*errorBody+=chunk;
             try {
                 if(*received>(imageGeneration?32*1024*1024:4*1024*1024))throw std::runtime_error("Response too large");
                 if(streaming)parser->feed(chunk,[job](const QString &delta){
@@ -67,9 +69,16 @@ inline QJsonObject diaryApiRequest(const QJsonObject &payload,const QString &key
             }
         };
         QObject::connect(reply,&QNetworkReply::readyRead,reply,drain);
-        QObject::connect(reply,&QNetworkReply::finished,reply,[job,reply,bytes,parser,streaming,drain,claude] {
+        QObject::connect(reply,&QNetworkReply::finished,reply,[job,reply,bytes,parser,errorBody,timeout,streaming,drain,claude,model=body.value("model").toString()] {
             drain();std::lock_guard<std::mutex> lock(job->mutex);
             int code=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            // A cancelled request (job->abort) is not an API error.
+            if(!job->abort && (code!=200||reply->error()!=QNetworkReply::NoError||parser->failed)) {
+                auto error=parser->failed?parser->error:QJsonDocument::fromJson(*errorBody).object().value("error").toObject();
+                if(error.isEmpty())error=QJsonObject{{"type",code&&code!=200?"http":timeout->isActive()?"network":"timeout"},{"message",reply->errorString()}};
+                const QString id=QString::fromUtf8(reply->rawHeader(claude?"request-id":"x-request-id"));
+                replyWarning("%s",qUtf8Printable(diaryApiErrorLine(claude?"anthropic":"openai",model,code,error,id)));
+            }
             if(job->error.isEmpty()) {
                 if(code!=200||reply->error()!=QNetworkReply::NoError)
                     job->error=QString("AI request failed (HTTP %1); check Wi-Fi, key and model/tool support").arg(code);

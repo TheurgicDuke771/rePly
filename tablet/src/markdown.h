@@ -1,4 +1,5 @@
 #pragma once
+#include "log.h"
 #include <QAbstractTextDocumentLayout>
 #include <QFontMetricsF>
 #include <algorithm>
@@ -136,8 +137,10 @@ inline DiaryMarkdownImage renderDiaryMarkdown(const QString &text, const QString
     }
     doc.setTextWidth(width);
     QSizeF size=doc.documentLayout()->documentSize();
-    if(size.width()>width+1 || !std::isfinite(size.height()) || size.height()>8000)
+    if(size.width()>width+1 || !std::isfinite(size.height()) || size.height()>8000) {
+        replyWarning("[reply] Answer layout %.0f x %.0f px exceeds %d x 8000 px (%d characters)",size.width(),size.height(),width,int(doc.characterCount()));
         throw std::runtime_error("Formatted answer too large; ask for a shorter answer or narrower table");
+    }
     QImage image(width,qMax(1,int(std::ceil(size.height()))),QImage::Format_ARGB32_Premultiplied);
     if(image.isNull())throw std::runtime_error("Cannot allocate formatted answer image");
     image.fill(Qt::transparent);QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);
