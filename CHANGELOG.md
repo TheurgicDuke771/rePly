@@ -2,6 +2,10 @@
 
 Tablet package releases of this fork are named `<pkgver>-r<pkgrel>`. The 0.1.0_beta1 releases (r3 to r24) are described one by one in [packaging/vellum/README.md](packaging/vellum/README.md#version-history).
 
+## Tablet 0.1.0_beta2-r5 (2026-12-25)
+
+- **Missing first letter:** the first stroke of an answer could be lost (the "I" of "I can't"). The pen now hovers over the starting point for 0.15 s before the first stroke of each block of writing.
+
 ## Tablet 0.1.0_beta2-r4 (2026-12-25)
 
 - **Same context for every step:** web searches and Claude pictures now get what a normal answer gets: the notebook's background, page notes, recent exchanges, the page image and the question as written. Before, a search saw only a rewritten question, so it could not follow "what you said above". OpenAI's image generator still takes only a text prompt.

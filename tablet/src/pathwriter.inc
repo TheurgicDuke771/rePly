@@ -1,3 +1,13 @@
+// Bring the pen into range above `point` without touching: leaves no ink.
+bool penHoverAt(InputDevice &device,const QPoint &point,QString *error) {
+    const input_event events[]={
+        event(EV_ABS,ABS_X,point.x()),event(EV_ABS,ABS_Y,point.y()),
+        event(EV_KEY,BTN_TOOL_PEN,1),event(EV_KEY,BTN_TOUCH,0),
+        event(EV_ABS,ABS_PRESSURE,0),event(EV_ABS,ABS_DISTANCE,100),
+        event(EV_SYN,SYN_REPORT,0),
+    };
+    return writeEvents(device.fd,events,std::size(events),error);
+}
 // Uses the upstream evdev adapter; keep the pen down along each letter path.
 QJsonObject drawLetterPaths(const std::vector<QPolygonF> &paths, const QPointF &offset, const QSize &canvas) {
     size_t total=0;
@@ -24,12 +34,23 @@ QJsonObject drawLetterPaths(const std::vector<QPolygonF> &paths, const QPointF &
          stepUs=unsigned(std::clamp(c.value("ink_step_us").toInt(600),0,5000));
          strokeUs=unsigned(std::clamp(c.value("ink_stroke_us").toInt(1500),0,20000));}}
     QElapsedTimer drawTimer;drawTimer.start();
+    // After a pen change or a scroll the first stroke could be lost (the "I" of "I can't").
+    // Let the UI notice the pen above the starting point before it touches.
+    if(!diaryGuard())return failure("cancelled","Cancelled or page changed; partial ink may remain");
+    if(!paths.front().isEmpty()) {
+        if(!penUp(*device,&error) || !penHoverAt(*device,screenToInput(*device,paths.front().first()+offset,canvas),&error))
+            return failure("pen-write-failed",error);
+        QThread::msleep(150);
+    }
+    bool hovering=true;
     for(const auto &traced:paths) {
         const QPolygonF path=diarySmoothPath(traced,stepPx);
         if(!diaryGuard())return failure("cancelled","Cancelled or page changed; partial ink may remain");
         if(path.isEmpty())continue;
-        if(!penUp(*device,&error) || !penDownAt(*device,screenToInput(*device,path.first()+offset,canvas),&error))
+        // The first stroke continues from the hover; lifting here would take the pen out of range again.
+        if((!hovering && !penUp(*device,&error)) || !penDownAt(*device,screenToInput(*device,path.first()+offset,canvas),&error))
             return failure("pen-write-failed",error);
+        hovering=false;
         QThread::usleep(1000);
         QPointF previous=path.first();
         for(int i=1;i<path.size();++i) {
