@@ -61,7 +61,21 @@ for x in range(3):
   if(item=="- [ ]") {QImage preview(checklist.image.size(),QImage::Format_RGB32);preview.fill(Qt::white);QPainter p(&preview);p.drawImage(0,0,checklist.image);p.end();assert(preview.save("checklist-preview.png"));}
  }
  for(const QString &literal:QStringList{"```markdown\n- [ ]\n☐\n```","~~~\n- [ ]\n~~~","    - [ ]","- [ ] Existing label","☐ ☐ ☐"})assert(diaryBlankChecklistMarkdown(literal)==literal);
- bool rejected=false;try{renderDiaryMarkdown(QString(16001,'x'),family,1174);}catch(...){rejected=true;}assert(rejected);
+ // A long answer is split into sections instead of being rejected; only extreme lengths fail.
+ {auto tall=renderDiaryMarkdown(QString(16001,'x'),family,1174);int total=0;
+  for(const auto &part:tall.sections){assert(part.height()<=diarySectionPx);total+=part.height();}
+  assert(tall.sections.size()==2&&total>diarySectionPx);}
+ bool rejected=false;try{renderDiaryMarkdown(QString(60000,'x'),family,1174);}catch(...){rejected=true;}assert(rejected);
+ // Sections stack to exactly the single image (table, code, bullets, quote, tasks), and no cut crosses a line.
+ {auto whole=renderDiaryMarkdown(sample,family,1174);assert(whole.sections.size()==1);
+  auto split=renderDiaryMarkdown(sample,family,1174,QString(),{},1,700);assert(split.sections.size()>2);
+  QImage stacked(whole.image.size(),whole.image.format());stacked.fill(Qt::transparent);int y=0;
+  {QPainter p(&stacked);p.setCompositionMode(QPainter::CompositionMode_Source);for(const auto &part:split.sections){p.drawImage(0,y,part);y+=part.height();}}
+  assert(y==whole.image.height());
+  int different=0;for(int row=0;row<y;++row)for(int x=0;x<1174;++x)if(stacked.pixel(x,row)!=whole.image.pixel(x,row))++different;
+  std::cout<<"Section seams: "<<split.sections.size()<<" sections, "<<different<<" different pixels\n";assert(different==0);
+  y=0;for(const auto &part:split.sections){y+=part.height();if(y==whole.image.height())break;
+   for(auto entry:whole.image.text("reply-lines").split(';'))assert(!(entry.section(',',0,0).toDouble()<y&&entry.section(',',1,1).toDouble()>y));}}
  // Answers use one light weight at diaryBodyPx: no bold headings or **bold** spans.
  {auto plain=renderDiaryMarkdown("## Heading\n\nSome **strong** and *soft* text.",family,1174);
   assert(!plain.html.contains("font-weight:700")&&!plain.html.contains("font-weight:600"));

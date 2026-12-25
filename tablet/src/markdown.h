@@ -1,5 +1,6 @@
 #pragma once
 #include "log.h"
+#include "inkpagination.h"
 #include <QAbstractTextDocumentLayout>
 #include <QFontMetricsF>
 #include <algorithm>
@@ -47,11 +48,15 @@ inline QString diaryBlankChecklistMarkdown(const QString &text) {
     }
     return lines.join('\n');
 }
-struct DiaryMarkdownImage { QImage image; QString html; };
+// `sections` stacked top to bottom are the whole answer; `image` is the first one.
+struct DiaryMarkdownImage { QImage image; QString html; QVector<QImage> sections; };
+constexpr int diarySectionPx=8000;      // tallest single image
+constexpr int diaryMaxAnswerPx=32000;   // about 15 screens
 // Body text height in pixels; headings scale from it.
 constexpr int diaryBodyPx=38;
 inline DiaryMarkdownImage renderDiaryMarkdown(const QString &text, const QString &family,
-                                              int width, const QString &footer=QString(), const QStringList &sourceUrls={}, int cellLines=1) {
+                                              int width, const QString &footer=QString(), const QStringList &sourceUrls={}, int cellLines=1,
+                                              int sectionHeight=diarySectionPx) {
     if(text.size()>64000 || width<300 || width>1600 || cellLines<1 || cellLines>10)
         throw std::runtime_error("Markdown answer exceeds size limit");
     DiaryMarkdownDocument doc;
@@ -137,57 +142,10 @@ inline DiaryMarkdownImage renderDiaryMarkdown(const QString &text, const QString
     }
     doc.setTextWidth(width);
     QSizeF size=doc.documentLayout()->documentSize();
-    if(size.width()>width+1 || !std::isfinite(size.height()) || size.height()>8000) {
-        replyWarning("[reply] Answer layout %.0f x %.0f px exceeds %d x 8000 px (%d characters)",size.width(),size.height(),width,int(doc.characterCount()));
+    if(size.width()>width+1 || !std::isfinite(size.height()) || size.height()>diaryMaxAnswerPx) {
+        replyWarning("[reply] Answer layout %.0f x %.0f px exceeds %d x %d px (%d characters)",size.width(),size.height(),width,diaryMaxAnswerPx,int(doc.characterCount()));
         throw std::runtime_error("Formatted answer too large; ask for a shorter answer or narrower table");
     }
-    QImage image(width,qMax(1,int(std::ceil(size.height()))),QImage::Format_ARGB32_Premultiplied);
-    if(image.isNull())throw std::runtime_error("Cannot allocate formatted answer image");
-    image.fill(Qt::transparent);QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);
-    QAbstractTextDocumentLayout::PaintContext context;context.palette.setColor(QPalette::Text,Qt::black);
-    doc.documentLayout()->draw(&p,context);
-    p.setPen(QPen(Qt::black,3));
-    for(auto b=doc.begin();b.isValid();b=b.next())if(b.blockFormat().intProperty(QTextFormat::BlockQuoteLevel)>0){
-        QRectF r=doc.documentLayout()->blockBoundingRect(b);p.drawLine(QPointF(r.left()-12,r.top()),QPointF(r.left()-12,r.bottom()));
-    }
-    for(auto b=doc.begin();b.isValid();b=b.next()) {
-        if(b.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth)) {
-            auto r=doc.documentLayout()->blockBoundingRect(b);p.setPen(QPen(Qt::black,3));
-            p.drawLine(QPointF(r.left(),r.center().y()),QPointF(r.right(),r.center().y()));
-        }
-        auto marker=b.blockFormat().marker();
-        if(b.textList()&&marker==QTextBlockFormat::MarkerType::NoMarker&&b.layout()&&b.layout()->lineCount()) {
-            // Qt's bullet is a disc a few pixels wide; with a small answer font it thins
-            // to a speck that writes no ink. Draw bullets sized from the body font.
-            const auto style=b.textList()->format().style();
-            if(style==QTextListFormat::ListDisc||style==QTextListFormat::ListCircle||style==QTextListFormat::ListSquare) {
-                auto line=b.layout()->lineAt(0);auto bounds=doc.documentLayout()->blockBoundingRect(b);
-                const qreal textX=bounds.left()+line.x(),top=bounds.top()+line.y();
-                const QFontMetricsF metrics(doc.defaultFont());
-                const qreal r=std::clamp(metrics.xHeight()*0.22,3.0,8.0);
-                const QPointF centre(textX-24-r,top+line.ascent()-metrics.xHeight()/2);
-                p.save();p.setCompositionMode(QPainter::CompositionMode_Clear);
-                p.fillRect(QRectF(textX-75,top-2,71,line.height()+4),Qt::transparent);p.restore();
-                p.save();p.setRenderHint(QPainter::Antialiasing);
-                if(style==QTextListFormat::ListCircle){p.setPen(QPen(Qt::black,2));p.setBrush(Qt::NoBrush);p.drawEllipse(centre,r,r);}
-                else {p.setPen(Qt::NoPen);p.setBrush(Qt::black);
-                    if(style==QTextListFormat::ListSquare)p.drawRect(QRectF(centre-QPointF(r*0.8,r*0.8),QSizeF(r*1.6,r*1.6)));
-                    else p.drawEllipse(centre,r,r);}
-                p.restore();
-            }
-            continue;
-        }
-        if(!b.textList()||marker==QTextBlockFormat::MarkerType::NoMarker||!b.layout()||!b.layout()->lineCount())continue;
-        auto line=b.layout()->lineAt(0);auto bounds=doc.documentLayout()->blockBoundingRect(b);
-        qreal textX=bounds.left()+line.x();qreal top=bounds.top()+line.y();
-        // Replace Qt's hairline task marker, retaining list indentation and labels.
-        p.save();p.setCompositionMode(QPainter::CompositionMode_Clear);
-        p.fillRect(QRectF(textX-75,bounds.top()-2,71,bounds.height()+4),Qt::transparent);p.restore();
-        QRectF box(textX-44,top+(line.height()-36)/2,36,36);
-        p.setPen(QPen(Qt::black,3));p.setBrush(Qt::NoBrush);p.drawRect(box);
-        if(marker==QTextBlockFormat::MarkerType::Checked){p.drawLine(box.topLeft()+QPointF(6,6),box.bottomRight()-QPointF(6,6));p.drawLine(box.topRight()+QPointF(-6,6),box.bottomLeft()+QPointF(6,-6));}
-    }
-    p.end();
     // Preserve real line geometry for live-ink stroke ordering (not pixel bands).
     QStringList inkLines;
     for(auto b=doc.begin();b.isValid();b=b.next())if(b.layout()) {
@@ -198,6 +156,70 @@ inline DiaryMarkdownImage renderDiaryMarkdown(const QString &text, const QString
             inkLines.append(QString::number(top,'f',3)+","+QString::number(top+line.height(),'f',3));
         }
     }
-    image.setText("reply-lines",inkLines.join(';'));
-    return {image,doc.toHtml()};
+    const int total=qMax(1,int(std::ceil(size.height())));
+    // One tall image would need too much memory on the tablet, so a long answer is
+    // painted in sections that fit together exactly and are cut between lines.
+    const auto cuts=diaryInkCuts(inkLines.join(';'),total,sectionHeight);
+    DiaryMarkdownImage out;out.html=doc.toHtml();
+    for(size_t section=1;section<cuts.size();++section) {
+        const int from=int(cuts[section-1]),to=int(cuts[section]);if(to<=from)continue;
+        QImage image(width,to-from,QImage::Format_ARGB32_Premultiplied);
+        if(image.isNull())throw std::runtime_error("Cannot allocate formatted answer image");
+        image.fill(Qt::transparent);QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);
+        p.translate(0,-from);
+        QAbstractTextDocumentLayout::PaintContext context;context.palette.setColor(QPalette::Text,Qt::black);
+        context.clip=QRectF(0,from,width,to-from);
+        doc.documentLayout()->draw(&p,context);
+        p.setPen(QPen(Qt::black,3));
+        for(auto b=doc.begin();b.isValid();b=b.next())if(b.blockFormat().intProperty(QTextFormat::BlockQuoteLevel)>0){
+            QRectF r=doc.documentLayout()->blockBoundingRect(b);p.drawLine(QPointF(r.left()-12,r.top()),QPointF(r.left()-12,r.bottom()));
+        }
+        for(auto b=doc.begin();b.isValid();b=b.next()) {
+            if(b.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth)) {
+                auto r=doc.documentLayout()->blockBoundingRect(b);p.setPen(QPen(Qt::black,3));
+                p.drawLine(QPointF(r.left(),r.center().y()),QPointF(r.right(),r.center().y()));
+            }
+            auto marker=b.blockFormat().marker();
+            if(b.textList()&&marker==QTextBlockFormat::MarkerType::NoMarker&&b.layout()&&b.layout()->lineCount()) {
+                // Qt's bullet is a disc a few pixels wide; with a small answer font it thins
+                // to a speck that writes no ink. Draw bullets sized from the body font.
+                const auto style=b.textList()->format().style();
+                if(style==QTextListFormat::ListDisc||style==QTextListFormat::ListCircle||style==QTextListFormat::ListSquare) {
+                    auto line=b.layout()->lineAt(0);auto bounds=doc.documentLayout()->blockBoundingRect(b);
+                    const qreal textX=bounds.left()+line.x(),top=bounds.top()+line.y();
+                    const QFontMetricsF metrics(doc.defaultFont());
+                    const qreal r=std::clamp(metrics.xHeight()*0.22,3.0,8.0);
+                    const QPointF centre(textX-24-r,top+line.ascent()-metrics.xHeight()/2);
+                    p.save();p.setCompositionMode(QPainter::CompositionMode_Clear);
+                    p.fillRect(QRectF(textX-75,top-2,71,line.height()+4),Qt::transparent);p.restore();
+                    p.save();p.setRenderHint(QPainter::Antialiasing);
+                    if(style==QTextListFormat::ListCircle){p.setPen(QPen(Qt::black,2));p.setBrush(Qt::NoBrush);p.drawEllipse(centre,r,r);}
+                    else {p.setPen(Qt::NoPen);p.setBrush(Qt::black);
+                        if(style==QTextListFormat::ListSquare)p.drawRect(QRectF(centre-QPointF(r*0.8,r*0.8),QSizeF(r*1.6,r*1.6)));
+                        else p.drawEllipse(centre,r,r);}
+                    p.restore();
+                }
+                continue;
+            }
+            if(!b.textList()||marker==QTextBlockFormat::MarkerType::NoMarker||!b.layout()||!b.layout()->lineCount())continue;
+            auto line=b.layout()->lineAt(0);auto bounds=doc.documentLayout()->blockBoundingRect(b);
+            qreal textX=bounds.left()+line.x();qreal top=bounds.top()+line.y();
+            // Replace Qt's hairline task marker, retaining list indentation and labels.
+            p.save();p.setCompositionMode(QPainter::CompositionMode_Clear);
+            p.fillRect(QRectF(textX-75,bounds.top()-2,71,bounds.height()+4),Qt::transparent);p.restore();
+            QRectF box(textX-44,top+(line.height()-36)/2,36,36);
+            p.setPen(QPen(Qt::black,3));p.setBrush(Qt::NoBrush);p.drawRect(box);
+            if(marker==QTextBlockFormat::MarkerType::Checked){p.drawLine(box.topLeft()+QPointF(6,6),box.bottomRight()-QPointF(6,6));p.drawLine(box.topRight()+QPointF(-6,6),box.bottomLeft()+QPointF(6,-6));}
+        }
+        p.end();
+        QStringList sectionLines;
+        for(const auto &entry:inkLines) {
+            const double top=entry.section(',',0,0).toDouble(),bottom=entry.section(',',1,1).toDouble();
+            if(bottom>from&&top<to)sectionLines.append(QString::number(top-from,'f',3)+","+QString::number(bottom-from,'f',3));
+        }
+        image.setText("reply-lines",sectionLines.join(';'));
+        out.sections.append(image);
+    }
+    out.image=out.sections.first();
+    return out;
 }
